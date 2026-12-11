@@ -2,6 +2,8 @@
 
 package com.aurral.tv.ui
 
+import androidx.compose.ui.draw.alpha
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -149,50 +151,51 @@ private fun AppShell(nav: Navigator, player: PlayerController) {
         }
     }
 
-    if (fullScreen) {
-        content()
-    } else {
-        ModalNavigationDrawer(
-            drawerState = drawerState,
-            drawerContent = { value ->
-                Column(
-                    Modifier
-                        .fillMaxHeight()
-                        .background(if (value == DrawerValue.Open) AurralColors.Background else androidx.compose.ui.graphics.Color.Transparent)
-                        .padding(horizontal = 12.dp, vertical = 24.dp)
-                        .selectableGroup()
-                        .focusRestorer(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-                ) {
-                    val track = player.current
-                    if (track != null) {
-                        DrawerEntry(
-                            selected = false,
-                            label = track.title,
-                            supporting = track.artist,
-                            icon = null,
-                            artwork = track.artworkUrl,
-                            onClick = { nav.push(Route.NowPlaying) },
-                        )
-                        Spacer(Modifier.height(12.dp))
-                    }
-                    sections.forEach { section ->
-                        DrawerEntry(
-                            selected = nav.section == section.route,
-                            label = section.label,
-                            icon = section.icon,
-                            onClick = { nav.select(section.route) },
-                        )
-                    }
+    // Now Playing fills the screen: its menu stays hidden until focus moves
+    // into it, by pressing Left from the leftmost button.
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = { value ->
+            val shown by animateFloatAsState(
+                if (!fullScreen || value == DrawerValue.Open) 1f else 0f,
+                label = "menu",
+            )
+            Column(
+                Modifier
+                    .fillMaxHeight()
+                    .alpha(shown)
+                    .background(if (value == DrawerValue.Open) AurralColors.Background else androidx.compose.ui.graphics.Color.Transparent)
+                    .padding(horizontal = 12.dp, vertical = 24.dp)
+                    .selectableGroup()
+                    .focusRestorer(),
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+            ) {
+                val track = player.current
+                if (track != null) {
+                    DrawerEntry(
+                        selected = false,
+                        label = track.title,
+                        supporting = track.artist,
+                        icon = null,
+                        artwork = track.artworkUrl,
+                        onClick = { if (nav.current != Route.NowPlaying) nav.push(Route.NowPlaying) },
+                    )
+                    Spacer(Modifier.height(12.dp))
                 }
-            },
-        ) {
-            Box(Modifier.fillMaxSize().padding(start = 80.dp)) { content() }
-        }
+                sections.forEach { section ->
+                    DrawerEntry(
+                        selected = nav.section == section.route,
+                        label = section.label,
+                        icon = section.icon,
+                        onClick = { nav.select(section.route) },
+                    )
+                }
+            }
+        },
+    ) {
+        Box(Modifier.fillMaxSize().padding(start = if (fullScreen) 0.dp else 80.dp)) { content() }
     }
 }
-
-
 
 @Composable
 private fun NavigationDrawerScope.DrawerEntry(
