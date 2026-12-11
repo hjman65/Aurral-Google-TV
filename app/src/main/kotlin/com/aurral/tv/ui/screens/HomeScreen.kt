@@ -1,5 +1,8 @@
 package com.aurral.tv.ui.screens
 
+import androidx.compose.runtime.getValue
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.produceState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -47,6 +50,12 @@ fun HomeScreen() {
     val actions = rememberActions()
 
     val savedQueue = query("play-queue", staleMs = 15_000) { it.playQueue() }
+    // The first card of Start listening takes focus, but which card is first
+    // (resume, now playing or Your Radio) is known only once the saved queue
+    // and the player have loaded; until then nothing claims focus, so it
+    // doesn't land on Your Radio and stay there when a card arrives in front.
+    val waitedLong by produceState(false) { delay(2_500); value = true }
+    val startKnown = waitedLong || (!savedQueue.loading && player.connected)
     val played = query("albums/played") { api -> api.library("albums", pageSize = 24, sort = "played", direction = "asc").albums }
     val added = query("albums/newest") { api -> api.library("albums", pageSize = 24, sort = "newest", direction = "asc").albums }
     val madeForYou = query("made-for-you", staleMs = 10 * 60_000) { it.madeForYou().all }
@@ -124,7 +133,7 @@ fun HomeScreen() {
                         icon = Icons.Radio,
                         onClick = { startYourRadio(actions) },
                         focusKey = "radio",
-                        primary = queue == null || queue.tracks.isEmpty(),
+                        primary = startKnown && !player.hasQueue && (queue == null || queue.tracks.isEmpty()),
                     )
                 }
                 item("shuffle") {
