@@ -50,6 +50,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
@@ -150,7 +151,12 @@ private fun Player(track: Track, panel: Panel, lyricsFocus: FocusRequester, queu
     val favorites = LocalApp.current.favorites
     val compact = panel != Panel.None
 
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+    // With a panel open everything in this column is centred.
+    Column(
+        Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = if (compact) Alignment.CenterHorizontally else Alignment.Start,
+    ) {
         if (compact) {
             Artwork(
                 track.artworkUrl,
@@ -235,7 +241,10 @@ private fun Player(track: Track, panel: Panel, lyricsFocus: FocusRequester, queu
 
         // FlowRow wraps rather than cutting a button off if a row is too wide.
         if (compact) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { transport() }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) { transport() }
         } else {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -253,7 +262,8 @@ private fun Player(track: Track, panel: Panel, lyricsFocus: FocusRequester, queu
 @Composable
 private fun TrackTitle(track: Track, compact: Boolean) {
     val player = LocalPlayer.current
-    Column {
+    val align = if (compact) TextAlign.Center else TextAlign.Start
+    Column(horizontalAlignment = if (compact) Alignment.CenterHorizontally else Alignment.Start) {
         Text(
             when {
                 player.isBuffering -> "LOADING"
@@ -264,12 +274,14 @@ private fun TrackTitle(track: Track, compact: Boolean) {
             style = MaterialTheme.typography.labelMedium,
             color = AurralColors.Brand,
             maxLines = 1,
+            textAlign = align,
         )
         Text(
             track.title,
             style = if (compact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.displaySmall,
             fontWeight = FontWeight.Bold,
             maxLines = 2,
+            textAlign = align,
             overflow = TextOverflow.Ellipsis,
         )
         Text(
@@ -277,13 +289,14 @@ private fun TrackTitle(track: Track, compact: Boolean) {
             style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
             color = AurralColors.Subtle,
             maxLines = 1,
+            textAlign = align,
             overflow = TextOverflow.Ellipsis,
         )
         if (!track.album.isNullOrBlank()) {
-            Text(track.album!!, style = MaterialTheme.typography.titleSmall, color = AurralColors.Tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(track.album!!, style = MaterialTheme.typography.titleSmall, color = AurralColors.Tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = align)
         }
         player.error?.let { message ->
-            Text(message, style = MaterialTheme.typography.bodySmall, color = AurralColors.Error, maxLines = 2, modifier = Modifier.padding(top = 8.dp))
+            Text(message, style = MaterialTheme.typography.bodySmall, color = AurralColors.Error, maxLines = 2, textAlign = align, modifier = Modifier.padding(top = 8.dp))
         }
     }
 }
