@@ -1,0 +1,11 @@
+# Dependabot opens one pull request a month with library updates, so security
+# fixes in dependencies are not missed. Review and test before merging.
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      all:
+        patterns: ["*"]

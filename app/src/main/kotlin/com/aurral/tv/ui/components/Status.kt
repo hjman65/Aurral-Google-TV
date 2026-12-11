@@ -1,5 +1,12 @@
 package com.aurral.tv.ui.components
 
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -21,7 +28,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,8 +45,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -90,7 +94,10 @@ fun EmptyView(title: String, body: String? = null, modifier: Modifier = Modifier
     }
 }
 
-/** A text field that reads well from across the room and shows focus clearly. */
+/**
+ * A text field that reads well from across the room and shows focus clearly.
+ * Passwords are masked, showing the last character typed for a moment.
+ */
 @Composable
 fun TextInput(
     value: String,
@@ -105,46 +112,89 @@ fun TextInput(
     leading: androidx.compose.ui.graphics.vector.ImageVector? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
-    BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-        singleLine = true,
-        textStyle = MaterialTheme.typography.titleMedium.copy(color = AurralColors.Text),
-        cursorBrush = SolidColor(AurralColors.Brand),
-        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(
-            keyboardType = if (password) KeyboardType.Password else keyboardType,
-            imeAction = imeAction,
-            autoCorrectEnabled = false,
-        ),
-        keyboardActions = KeyboardActions(onAny = { onSubmit() }),
-        modifier = modifier
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .onFocusChanged { focused = it.isFocused },
-        decorationBox = { inner ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .height(58.dp)
-                    .background(if (focused) AurralColors.SurfaceHigh else AurralColors.Surface, RoundedCornerShape(12.dp))
-                    .border(
-                        BorderStroke(if (focused) 3.dp else 1.dp, if (focused) AurralColors.Brand else AurralColors.SurfaceHigh),
-                        RoundedCornerShape(12.dp),
-                    )
-                    .padding(horizontal = 18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (leading != null) {
-                    Icon(leading, null, tint = AurralColors.Subtle, modifier = Modifier.size(24.dp))
-                    Spacer(Modifier.width(12.dp))
-                }
-                Box(Modifier.weight(1f)) {
-                    if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.titleMedium, color = AurralColors.Tertiary)
-                    inner()
-                }
+    // The field keeps its own text state; callers keep a plain String.
+    val state = rememberTextFieldState(value)
+    val latestOnChange by rememberUpdatedState(onValueChange)
+    // Texts reported to the caller that it hasn't handed back yet. A value that
+    // is one of them is only the caller catching up, and copying it in would
+    // undo keys typed since; any other value was changed outside the field
+    // (cleared, upper-cased) and is copied in.
+    val pending = remember { ArrayDeque<String>() }
+    LaunchedEffect(value) {
+        val echo = pending.indexOf(value)
+        if (echo >= 0) {
+            repeat(echo + 1) { pending.removeFirst() }
+        } else {
+            pending.clear()
+            if (state.text.toString() != value) state.setTextAndPlaceCursorAtEnd(value)
+        }
+    }
+    LaunchedEffect(state) {
+        var last = state.text.toString()
+        snapshotFlow { state.text.toString() }.collect {
+            if (it != last) {
+                last = it
+                pending.addLast(it)
+                latestOnChange(it)
             }
-        },
+        }
+    }
+
+    val fieldModifier = modifier
+        .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+        .onFocusChanged { focused = it.isFocused }
+    val textStyle = MaterialTheme.typography.titleMedium.copy(color = AurralColors.Text)
+    val cursor = SolidColor(AurralColors.Brand)
+    val keyboard = KeyboardOptions(
+        keyboardType = if (password) KeyboardType.Password else keyboardType,
+        imeAction = imeAction,
+        autoCorrectEnabled = false,
     )
+    val decorator = TextFieldDecorator { inner ->
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(58.dp)
+                .background(if (focused) AurralColors.SurfaceHigh else AurralColors.Surface, RoundedCornerShape(12.dp))
+                .border(
+                    BorderStroke(if (focused) 3.dp else 1.dp, if (focused) AurralColors.Brand else AurralColors.SurfaceHigh),
+                    RoundedCornerShape(12.dp),
+                )
+                .padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (leading != null) {
+                Icon(leading, null, tint = AurralColors.Subtle, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.width(12.dp))
+            }
+            Box(Modifier.weight(1f)) {
+                if (state.text.isEmpty()) Text(placeholder, style = MaterialTheme.typography.titleMedium, color = AurralColors.Tertiary)
+                inner()
+            }
+        }
+    }
+    if (password) {
+        BasicSecureTextField(
+            state = state,
+            modifier = fieldModifier,
+            textStyle = textStyle,
+            keyboardOptions = keyboard,
+            onKeyboardAction = { onSubmit() },
+            cursorBrush = cursor,
+            decorator = decorator,
+        )
+    } else {
+        BasicTextField(
+            state = state,
+            modifier = fieldModifier,
+            textStyle = textStyle,
+            keyboardOptions = keyboard,
+            onKeyboardAction = { onSubmit() },
+            lineLimits = TextFieldLineLimits.SingleLine,
+            cursorBrush = cursor,
+            decorator = decorator,
+        )
+    }
 }
 
 /** Short messages, such as "Added to queue", shown at the bottom for a few seconds. */

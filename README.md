@@ -1,5 +1,9 @@
 # Aurral for Google TV
 
+> **Sources**
+> - **Aurral** (the music server): [github.com/lklynet/aurral](https://github.com/lklynet/aurral)
+> - **Aurral Pocket** (the phone app): [github.com/dylfrancis/aurral-pocket](https://github.com/dylfrancis/aurral-pocket)
+
 A native Android TV and Google TV app for [Aurral](https://github.com/lklynet/aurral), the self-hosted music server. It plays your Aurral Library, flows and playlists on the TV and is driven entirely by the remote.
 
 It is a companion to [Aurral Pocket](https://github.com/dylfrancis/aurral-pocket), the phone app, and follows the same rules: the same plays are recorded, favorites stay in sync, and both read and write the same saved play queue.
@@ -138,6 +142,10 @@ AURRAL_TEST_URL=192.168.1.20:3001 AURRAL_TEST_USER=… AURRAL_TEST_PASSWORD=… 
 - Requests, flows, playlists and server settings are created and edited in Aurral's web app. The TV app plays them, refreshes flows, saves Browse playlists and requests albums or songs.
 - Activity refreshes by polling rather than over Aurral's live socket.
 - English only.
+
+## License
+
+MIT; see [LICENSE](LICENSE). To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## Credits
 
