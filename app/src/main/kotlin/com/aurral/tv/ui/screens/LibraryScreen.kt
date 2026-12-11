@@ -25,6 +25,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -63,24 +65,53 @@ import com.aurral.tv.ui.rememberActions
 
 private data class Sort(val label: String, val sort: String, val direction: String = "asc")
 
-private val albumSorts = listOf(
-    Sort("Name", "name"),
+// For date and play-count sorts the server puts the latest or most first
+// when the direction is "asc".
+private val sorts = listOf(
+    Sort("Name A–Z", "name"),
+    Sort("Name Z–A", "name", "desc"),
+    Sort("Artist A–Z", "artist"),
+    Sort("Artist Z–A", "artist", "desc"),
     Sort("Recently added", "newest"),
-    Sort("Release date", "released"),
     Sort("Recently played", "played"),
     Sort("Most played", "plays"),
+    Sort("Newest release", "released"),
 )
-private val artistSorts = listOf(Sort("Name", "name"), Sort("Recently added", "newest"), Sort("Recently played", "played"))
-private val songSorts = listOf(Sort("Name", "name"), Sort("Recently added", "newest"), Sort("Recently played", "played"), Sort("Most played", "plays"))
+
+// Artists can't be sorted by artist.
+private val artistSorts = sorts.filter { it.sort != "artist" }
+
+private data class Status(val label: String, val value: String?)
+
+private val statuses = listOf(
+    Status("Any status", null),
+    Status("Monitored", "monitored"),
+    Status("Not monitored", "unmonitored"),
+    Status("Missing tracks", "missing"),
+)
+
+/** What a Library list shows: favorites only or all, a status, and an order. */
+private data class ListFilter(val favorites: Boolean, val status: Status, val sort: Sort) {
+    val key get() = "${if (favorites) "fav" else "all"}/${status.value.orEmpty()}/${sort.sort}/${sort.direction}"
+    val isDefault get() = !favorites && status.value == null
+}
 
 private val tabs = listOf("Albums", "Artists", "Songs", "Genres", "Favorites")
+
+/** The filter and sort picked on one tab, kept while the app runs. */
+private class FilterState(val noun: String, val sortChoices: List<Sort>) {
+    var favorites by mutableStateOf(false)
+    var status by mutableIntStateOf(0)
+    var sort by mutableIntStateOf(0)
+    val filter get() = ListFilter(favorites, statuses[status], sortChoices[sort])
+}
 
 @Composable
 fun LibraryScreen() {
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    var albumSort by rememberSaveable { mutableIntStateOf(0) }
-    var artistSort by rememberSaveable { mutableIntStateOf(0) }
-    var songSort by rememberSaveable { mutableIntStateOf(0) }
+    val albums = rememberSaveable(saver = filterSaver("albums", sorts)) { FilterState("albums", sorts) }
+    val artists = rememberSaveable(saver = filterSaver("artists", artistSorts)) { FilterState("artists", artistSorts) }
+    val songs = rememberSaveable(saver = filterSaver("songs", sorts)) { FilterState("songs", sorts) }
 
     Column(Modifier.fillMaxSize().padding(top = 28.dp)) {
         Row(Modifier.padding(horizontal = ScreenPadding), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -98,17 +129,17 @@ fun LibraryScreen() {
             }
         }
         Spacer(Modifier.height(12.dp))
-        // Albums and Artists have no Play row, so their sort button sits under
-        // the tabs; Songs puts it under Play and Shuffle.
+        // Albums and Artists have no Play row, so their filters sit under the
+        // tabs; Songs puts them under Play and Shuffle.
         when (tab) {
-            0 -> SortButton(albumSorts, albumSort, "albums") { albumSort = it }
-            1 -> SortButton(artistSorts, artistSort, "artists") { artistSort = it }
+            0 -> FilterBar(albums)
+            1 -> FilterBar(artists)
         }
         Box(Modifier.fillMaxSize()) {
             when (tab) {
-                0 -> AlbumGrid(albumSorts[albumSort])
-                1 -> ArtistGrid(artistSorts[artistSort])
-                2 -> SongList(songSorts[songSort]) { SortButton(songSorts, songSort, "songs", Modifier.padding(top = 10.dp)) { songSort = it } }
+                0 -> AlbumGrid(albums.filter)
+                1 -> ArtistGrid(artists.filter)
+                2 -> SongList(songs.filter) { FilterBar(songs, Modifier.padding(top = 10.dp)) }
                 3 -> GenreGrid()
                 else -> FavoritesView()
             }
@@ -116,20 +147,55 @@ fun LibraryScreen() {
     }
 }
 
-/** A small "Sort: Name" button that picks the order from a menu. */
+private fun filterSaver(noun: String, sortChoices: List<Sort>) = listSaver<FilterState, Int>(
+    save = { listOf(if (it.favorites) 1 else 0, it.status, it.sort) },
+    restore = { saved ->
+        FilterState(noun, sortChoices).apply {
+            favorites = saved[0] == 1
+            status = saved[1].coerceIn(statuses.indices)
+            sort = saved[2].coerceIn(sortChoices.indices)
+        }
+    },
+)
+
+/** Three small buttons: all or favorites, a status, and the order. Each opens a menu. */
 @Composable
-private fun SortButton(sorts: List<Sort>, selected: Int, what: String, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
+private fun FilterBar(state: FilterState, modifier: Modifier = Modifier) {
     val menu = LocalMenu.current
-    Box(modifier.padding(horizontal = ScreenPadding)) {
+    val all = "All ${state.noun}"
+    Row(modifier.padding(horizontal = ScreenPadding), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         ActionButton(
-            "Sort: ${sorts[selected].label}",
-            Icons.Sort,
+            if (state.favorites) "Favorites" else all,
+            if (state.favorites) Icons.Favorite else Icons.Library,
             onClick = {
-                menu.show("Sort $what by", sorts.mapIndexed { index, sort ->
-                    MenuItem(sort.label, if (index == selected) Icons.Check else null) { onSelect(index) }
+                menu.show("Show", listOf(
+                    MenuItem(all, if (!state.favorites) Icons.Check else null) { state.favorites = false },
+                    MenuItem("Favorites", if (state.favorites) Icons.Check else null) { state.favorites = true },
+                ))
+            },
+            focusKey = "filter:${state.noun}:show",
+            compact = true,
+        )
+        ActionButton(
+            statuses[state.status].label,
+            Icons.Filter,
+            onClick = {
+                menu.show("Status", statuses.mapIndexed { index, status ->
+                    MenuItem(status.label, if (index == state.status) Icons.Check else null) { state.status = index }
                 })
             },
-            focusKey = "sort:$what",
+            focusKey = "filter:${state.noun}:status",
+            compact = true,
+        )
+        ActionButton(
+            state.sortChoices[state.sort].label,
+            Icons.Sort,
+            onClick = {
+                menu.show("Sort ${state.noun} by", state.sortChoices.mapIndexed { index, sort ->
+                    MenuItem(sort.label, if (index == state.sort) Icons.Check else null) { state.sort = index }
+                })
+            },
+            focusKey = "filter:${state.noun}:sort",
             compact = true,
         )
     }
@@ -160,14 +226,17 @@ private fun <T> PagedState(list: Paged<T>, empty: String, content: @Composable (
 }
 
 @Composable
-private fun AlbumGrid(sort: Sort, genre: String? = null) {
-    val list = paged<LibAlbum>("library/albums/${sort.sort}/${genre.orEmpty()}", keyOf = { it.id }) { api, page ->
-        val result = api.library("albums", page = page, pageSize = 60, sort = sort.sort, direction = sort.direction, genre = genre)
+private fun AlbumGrid(filter: ListFilter, genre: String? = null) {
+    val list = paged<LibAlbum>("library/albums/${filter.key}/${genre.orEmpty()}", keyOf = { it.id }) { api, page ->
+        val result = api.library(
+            "albums", page = page, pageSize = 60, sort = filter.sort.sort, direction = filter.sort.direction,
+            genre = genre, favorite = filter.favorites, status = filter.status.value,
+        )
         PageResult(result.albums, result.hasMore, result.total)
     }
     val state = rememberLazyGridState()
     LoadMoreWhenNear(list) { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
-    PagedState(list, "No albums yet") {
+    PagedState(list, if (filter.isDefault) "No albums yet" else "No albums match") {
         LazyVerticalGrid(
             columns = GridCells.Adaptive(180.dp),
             state = state,
@@ -183,14 +252,17 @@ private fun AlbumGrid(sort: Sort, genre: String? = null) {
 }
 
 @Composable
-private fun ArtistGrid(sort: Sort) {
-    val list = paged<LibArtist>("library/artists/${sort.sort}", keyOf = { it.id }) { api, page ->
-        val result = api.library("artists", page = page, pageSize = 60, sort = sort.sort, direction = sort.direction)
+private fun ArtistGrid(filter: ListFilter) {
+    val list = paged<LibArtist>("library/artists/${filter.key}", keyOf = { it.id }) { api, page ->
+        val result = api.library(
+            "artists", page = page, pageSize = 60, sort = filter.sort.sort, direction = filter.sort.direction,
+            favorite = filter.favorites, status = filter.status.value,
+        )
         PageResult(result.artists, result.hasMore, result.total)
     }
     val state = rememberLazyGridState()
     LoadMoreWhenNear(list) { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
-    PagedState(list, "No artists yet") {
+    PagedState(list, if (filter.isDefault) "No artists yet" else "No artists match") {
         LazyVerticalGrid(
             columns = GridCells.Adaptive(170.dp),
             state = state,
@@ -206,25 +278,37 @@ private fun ArtistGrid(sort: Sort) {
 }
 
 @Composable
-private fun SongList(sort: Sort, sortButton: @Composable () -> Unit) {
+private fun SongList(filter: ListFilter, filterBar: @Composable () -> Unit) {
     val actions = rememberActions()
-    val list = paged<Track>("library/songs/${sort.sort}", keyOf = { it.key }) { api, page ->
-        val result = api.library("tracks", page = page, pageSize = 100, sort = sort.sort, direction = sort.direction, availableOnly = true)
+    val list = paged<Track>("library/songs/${filter.key}", keyOf = { it.key }) { api, page ->
+        val result = api.library(
+            "tracks", page = page, pageSize = 100, sort = filter.sort.sort, direction = filter.sort.direction,
+            favorite = filter.favorites, status = filter.status.value, availableOnly = true,
+        )
         val albums = result.albums.associateBy { it.id }
         PageResult(result.tracks.map { track -> track.toTrack(albums[track.albums.firstOrNull()?.albumId]) }, result.hasMore, result.total)
     }
     val state = rememberLazyListState()
     LoadMoreWhenNear(list) { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
-    PagedState(list, "No songs yet") {
-        Column {
-            Row(Modifier.padding(horizontal = ScreenPadding, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                ActionButton("Play", Icons.Play, { actions.play(list.items.toList()) }, emphasized = true)
-                ActionButton("Shuffle", Icons.Shuffle, { shuffleLibrary(actions) })
-                list.total?.let {
-                    Text("$it songs", color = AurralColors.Subtle, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 14.dp))
-                }
+    // The buttons stay when the list is empty, so a filter that matches
+    // nothing can be changed back.
+    Column {
+        Row(Modifier.padding(horizontal = ScreenPadding, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            val empty = list.items.isEmpty()
+            ActionButton("Play", Icons.Play, { actions.play(list.items.toList()) }, emphasized = true, enabled = !empty, focusKey = "songs:play")
+            ActionButton(
+                "Shuffle",
+                Icons.Shuffle,
+                { if (filter.isDefault) shuffleLibrary(actions) else shuffleFiltered(actions, filter) },
+                enabled = !empty,
+                focusKey = "songs:shuffle",
+            )
+            list.total?.let {
+                Text("$it songs", color = AurralColors.Subtle, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 14.dp))
             }
-            sortButton()
+        }
+        filterBar()
+        PagedState(list, if (filter.isDefault) "No songs yet" else "No songs match") {
             LazyColumn(
                 state = state,
                 contentPadding = PaddingValues(start = ScreenPadding - 14.dp, end = ScreenPadding, top = 8.dp, bottom = 48.dp),
@@ -241,6 +325,21 @@ private fun SongList(sort: Sort, sortButton: @Composable () -> Unit) {
                 }
             }
         }
+    }
+}
+
+/** Shuffles up to 300 of the songs the filter matches, from a few random pages. */
+private fun shuffleFiltered(actions: com.aurral.tv.ui.Actions, filter: ListFilter) {
+    actions.playLoaded("Couldn't shuffle these songs.", shuffle = true) { api ->
+        suspend fun page(number: Int) = api.library(
+            "tracks", page = number, pageSize = 100, favorite = filter.favorites, status = filter.status.value, availableOnly = true,
+        ).let { result ->
+            val albums = result.albums.associateBy { it.id }
+            result.tracks.map { it.toTrack(albums[it.albums.firstOrNull()?.albumId]) }
+        }
+        val first = api.library("tracks", pageSize = 1, favorite = filter.favorites, status = filter.status.value, availableOnly = true)
+        val pages = ((first.total + 99) / 100).coerceAtLeast(1)
+        (1..pages).shuffled().take(3).flatMap { page(it) }.filter { it.isPlayable }
     }
 }
 
@@ -338,6 +437,6 @@ fun GenreScreen(route: Route.Genre) {
             }, emphasized = true, focusKey = "genre:shuffle")
         }
         Spacer(Modifier.height(8.dp))
-        AlbumGrid(Sort("Name", "name"), genre = route.name)
+        AlbumGrid(ListFilter(favorites = false, status = statuses[0], sort = sorts[0]), genre = route.name)
     }
 }

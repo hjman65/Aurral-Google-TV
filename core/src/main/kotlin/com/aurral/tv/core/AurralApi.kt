@@ -246,6 +246,8 @@ class AurralApi(
         favorite: Boolean = false,
         availableOnly: Boolean? = null,
         query: String? = null,
+        // monitored, unmonitored or missing (albums missing tracks).
+        status: String? = null,
     ): LibraryPage = get(
         "library",
         mapOf(
@@ -261,6 +263,7 @@ class AurralApi(
             "favorite" to if (favorite) "true" else null,
             "availableOnly" to availableOnly,
             "query" to query,
+            "status" to status,
             "compact" to "true",
         ),
     )
