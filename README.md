@@ -1,5 +1,8 @@
 # Aurral for Google TV
 
+> [!IMPORTANT]
+> **Unofficial project.** This app is not affiliated with, endorsed by or partnered with Aurral or Aurral Pocket in any way. All credit for Aurral goes to its developer, [lklynet](https://github.com/lklynet), and for Aurral Pocket to [dylfrancis](https://github.com/dylfrancis).
+
 > **Sources**
 > - **Aurral** (the music server): [github.com/lklynet/aurral](https://github.com/lklynet/aurral)
 > - **Aurral Pocket** (the phone app): [github.com/dylfrancis/aurral-pocket](https://github.com/dylfrancis/aurral-pocket)
