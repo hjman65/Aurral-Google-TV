@@ -1,6 +1,7 @@
 package com.aurral.tv.data
 
 import android.os.SystemClock
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -89,6 +90,7 @@ fun <T> query(key: String, staleMs: Long = 60_000, fetch: suspend (AurralApi) ->
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Log.e("Aurral", "Loading $key failed", e)
             state.error = e
         } finally {
             state.loading = false
@@ -145,6 +147,7 @@ class Paged<T>(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                Log.e("Aurral", "Loading a page failed", e)
                 error = e
                 hasMore = false
             } finally {
@@ -174,5 +177,5 @@ fun Throwable.friendly(): String = when (this) {
         status == 503 -> message.ifBlank { "The metadata server isn't answering right now." }
         else -> message
     }
-    else -> message ?: "Something went wrong."
+    else -> "Something went wrong (${this::class.simpleName}${message?.let { ": $it" } ?: ""})."
 }

@@ -1,5 +1,7 @@
 package com.aurral.tv.core
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
@@ -162,10 +164,13 @@ class AurralApi(
         val text: String
         val code: Int
         try {
-            client.newCall(request).executeAsync().use { response ->
-                code = response.code
-                text = response.body.string()
+            // The body is read here too, so all of it happens off the caller's
+            // thread: Android refuses network reads on the main thread.
+            val (status, body) = withContext(Dispatchers.IO) {
+                client.newCall(request).executeAsync().use { response -> response.code to response.body.string() }
             }
+            code = status
+            text = body
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
@@ -481,9 +486,11 @@ class AurralApi(
         val url = resolve(streamPath) ?: return null
         val request = Request.Builder().url(url).head().build()
         return try {
-            noRedirects.newCall(request).executeAsync().use { response ->
-                if (!response.isSuccessful) null
-                else response.header("X-Aurral-Loudness")?.toDoubleOrNull()?.takeIf { it.isFinite() }
+            withContext(Dispatchers.IO) {
+                noRedirects.newCall(request).executeAsync().use { response ->
+                    if (!response.isSuccessful) null
+                    else response.header("X-Aurral-Loudness")?.toDoubleOrNull()?.takeIf { it.isFinite() }
+                }
             }
         } catch (e: IOException) {
             null
