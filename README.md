@@ -1,4 +1,16 @@
-# Aurral for Google TV
+<p align="center">
+  <img src="docs/banner.svg" alt="Aurral TV" width="420" />
+</p>
+
+<h1 align="center">Aurral TV</h1>
+
+<p align="center">An unofficial Google TV and Android TV app for <a href="https://github.com/lklynet/aurral">Aurral</a></p>
+
+<p align="center">
+  <a href="https://github.com/hjman65/Aurral-Google-TV/releases/latest"><img src="https://img.shields.io/github/v/release/hjman65/Aurral-Google-TV?label=release&color=84cc16" alt="Latest release" /></a>
+  <a href="https://github.com/hjman65/Aurral-Google-TV/actions/workflows/tests.yml"><img src="https://github.com/hjman65/Aurral-Google-TV/actions/workflows/tests.yml/badge.svg?branch=main" alt="Tests" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/hjman65/Aurral-Google-TV" alt="License: MIT" /></a>
+</p>
 
 > [!IMPORTANT]
 > **Unofficial project.** This app is not affiliated with, endorsed by or partnered with Aurral or Aurral Pocket in any way. All credit for Aurral goes to its developer, [lklynet](https://github.com/lklynet), and for Aurral Pocket to [dylfrancis](https://github.com/dylfrancis).
