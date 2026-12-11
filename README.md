@@ -7,11 +7,11 @@ It is a companion to [Aurral Pocket](https://github.com/dylfrancis/aurral-pocket
 ## Features
 
 - **Home**: resume the queue saved by any device, Your Radio, Shuffle Library, recently played and recently added albums, Made for you, your flows and playlists, recommended artists, and playlists to explore.
-- **Library**: albums, artists, songs, genres and favorites, with sorting, in grids that load as you scroll.
+- **Library**: albums, artists, songs, genres and favorites, in grids that load as you scroll. Albums, artists and songs can be filtered to favorites and by status (monitored, not monitored, missing tracks) and sorted by name, artist, date added, last played, play count or release date; each tab keeps its choice between launches.
 - **Album and artist pages**: play, shuffle, radio and favorite. For music that isn't in your Library you get the full discography, popular-song previews and similar artists, and you can request an album (if your account is allowed).
 - **Search**: your Library first, then everything Aurral's metadata service can find.
 - **Playlists**: flows (you can refresh one now), static playlists, and Browse playlists, which you can save to your Library.
-- **Now Playing**: full-screen player with a progress bar you can seek, synced lyrics, an editable queue, repeat, shuffle-up-next and radio from the current song.
+- **Now Playing**: full-screen player with a progress bar you can seek, repeat, shuffle (on and off), favorite and radio from the current song. Lyrics and the queue open beside the player. Synced lyrics follow the song; you can scroll through them and jump the song to any line. The menu is hidden here and opens with **Left**.
 - **Activity**: downloads in progress and history, refreshed every 10 seconds.
 - **Background playback** through a Media3 `MediaSession`, so the TV's system media controls, Google Assistant transport commands and the remote's media keys all work.
 - **Settings** like Pocket's, for what applies on a TV:
@@ -27,6 +27,15 @@ It is a companion to [Aurral Pocket](https://github.com/dylfrancis/aurral-pocket
 
 - An Aurral server new enough to serve the app contract v2 (`GET /api/health/bootstrap` reports `api.version: 2`), with onboarding finished.
 - An Android TV or Google TV device running Android 7.0 (API 24) or later.
+
+## Installing
+
+Download `aurral-tv-<version>.apk` from the [latest release](https://github.com/hjman65/Aurral-Google-TV/releases/latest) and sideload it:
+
+- **With adb**: turn on Developer options and network debugging on the TV, then `adb connect <tv-ip>:5555` and `adb install -r aurral-tv-<version>.apk`.
+- **Without a computer**: install an app such as Downloader or Send Files to TV from the Play Store on the TV, use it to fetch the APK, and allow it to install unknown apps when asked.
+
+A newer release installs over an older one and keeps your sign-in and settings.
 
 ## Building
 
@@ -57,7 +66,7 @@ keyAlias=…
 keyPassword=…
 ```
 
-Without this file, a release build is signed with the debug key, which is fine for sideloading but not for the Play Store.
+Without this file, a release build is signed with the debug key of the computer that built it. It installs, but a later build from another computer won't install over it. Keep `release.jks` and its passwords safe: every future release must be signed with the same key to update the app in place.
 
 ## Signing in
 
@@ -72,8 +81,9 @@ The session token is sent only to the server you signed in to. The app keeps it 
 ## Using the remote
 
 - **OK** opens or plays. **Hold OK** on a song, album, artist or queue item for more: Play next, Add to queue, Start radio, favorites, Go to album or artist, and Add to Library.
-- **Back** goes back. From a top-level page, Back returns to Home. **Left** from a page's edge opens the menu.
-- On Now Playing, select the progress bar, then press **Left** or **Right** to skip 10 seconds.
+- **Back** goes back. From a top-level page, Back returns to Home. **Left** from a page's edge opens the menu, on Now Playing too.
+- On Now Playing, select the progress bar, then press **Left** or **Right** to skip 10 seconds. **OK** on the playing song in a list pauses or resumes it.
+- In the lyrics, move onto a line to stop them following the song, and press **OK** to jump the song to that line. To follow the song again, press **Right** to the sync button beside the line, or press **Back**.
 
 ## Project layout
 
