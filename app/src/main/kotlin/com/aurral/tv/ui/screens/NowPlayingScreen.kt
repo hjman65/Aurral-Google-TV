@@ -1,6 +1,8 @@
 package com.aurral.tv.ui.screens
 
-import kotlinx.coroutines.delay
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.layout
 import androidx.compose.runtime.remember
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
@@ -104,7 +106,6 @@ fun NowPlayingScreen() {
     val close = { returnTo = panel; panel = Panel.None }
     LaunchedEffect(returnTo) {
         val target = returnTo ?: return@LaunchedEffect
-        delay(32)
         runCatching { (if (target == Panel.Lyrics) lyricsFocus else queueFocus).requestFocus() }
         returnTo = null
     }
@@ -184,6 +185,9 @@ private fun Player(track: Track, panel: Panel, lyricsFocus: FocusRequester, queu
         SeekBar()
         Spacer(Modifier.height(if (compact) 16.dp else 24.dp))
 
+        // Where previous, play and next sit in the full row, so they stay put
+        // when a panel opens and the other buttons go.
+        var transportX by remember { mutableStateOf<Int?>(null) }
         val transport: @Composable () -> Unit = {
             ActionButton(null, Icons.Previous, { player.previous() }, focusKey = "np:prev")
             ActionButton(
@@ -193,6 +197,7 @@ private fun Player(track: Track, panel: Panel, lyricsFocus: FocusRequester, queu
                 emphasized = true,
                 focusKey = "np:toggle",
                 primary = true,
+                width = 128.dp,
             )
             ActionButton(null, Icons.Next, { player.next() }, focusKey = "np:next")
         }
@@ -239,12 +244,9 @@ private fun Player(track: Track, panel: Panel, lyricsFocus: FocusRequester, queu
             ActionButton(null, Icons.Album, { actions.trackMenu(track) }, focusKey = "np:more")
         }
 
-        // FlowRow wraps rather than cutting a button off if a row is too wide.
+        // FlowRow wraps rather than cutting a button off if the row is too wide.
         if (compact) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) { transport() }
+            Row(Modifier.startAt(transportX), horizontalArrangement = Arrangement.spacedBy(14.dp)) { transport() }
         } else {
             FlowRow(
                 Modifier.fillMaxWidth(),
@@ -252,7 +254,10 @@ private fun Player(track: Track, panel: Panel, lyricsFocus: FocusRequester, queu
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                transport()
+                Row(
+                    Modifier.onPlaced { transportX = it.positionInParent().x.toInt() },
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) { transport() }
                 Spacer(Modifier.width(12.dp))
                 extras()
             }
@@ -423,7 +428,6 @@ private fun QueuePanel() {
 private fun PanelFrame(title: String, onClose: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val closeFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
-        delay(32)
         runCatching { closeFocus.requestFocus() }
     }
     Column(modifier) {
@@ -433,4 +437,12 @@ private fun PanelFrame(title: String, onClose: () -> Unit, modifier: Modifier = 
         }
         Box(Modifier.weight(1f)) { content() }
     }
+}
+
+/** Places the content [x] pixels from the start, or centred when [x] is null, never past either edge. */
+private fun Modifier.startAt(x: Int?) = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints.copy(minWidth = 0))
+    val width = constraints.maxWidth
+    val room = (width - placeable.width).coerceAtLeast(0)
+    layout(width, placeable.height) { placeable.place((x ?: room / 2).coerceIn(0, room), 0) }
 }

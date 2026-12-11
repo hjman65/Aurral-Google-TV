@@ -2,6 +2,9 @@
 
 package com.aurral.tv.ui.components
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -237,14 +240,19 @@ fun ActionButton(
     primary: Boolean = false,
     tint: Color? = null,
     compact: Boolean = false,
+    // A fixed width, so a label that changes (Play, Pause) doesn't move what is beside it.
+    width: Dp? = null,
 ) {
     val shape = RoundedCornerShape(50)
     val height = if (compact) 36.dp else 48.dp
+    var focused by remember { mutableStateOf(false) }
     Surface(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier
+            .then(if (width != null) Modifier.width(width) else Modifier)
             .height(height)
+            .onFocusChanged { focused = it.isFocused }
             .then(if (focusKey != null) Modifier.rememberFocus(focusKey, primary) else Modifier),
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
@@ -258,16 +266,20 @@ fun ActionButton(
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
     ) {
         Row(
-            Modifier.padding(horizontal = if (label == null) 12.dp else if (compact) 16.dp else 22.dp).height(height),
+            Modifier
+                .then(if (width != null) Modifier.fillMaxWidth() else Modifier)
+                .padding(horizontal = if (label == null) 12.dp else if (compact) 16.dp else 22.dp)
+                .height(height),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp, Alignment.CenterHorizontally),
         ) {
             if (icon != null) {
                 Icon(
                     icon,
                     contentDescription = label,
                     modifier = Modifier.size(if (compact) 18.dp else 24.dp),
-                    tint = tint ?: androidx.tv.material3.LocalContentColor.current,
+                    // A lit icon would vanish on the lime of a focused button.
+                    tint = tint?.takeUnless { focused } ?: androidx.tv.material3.LocalContentColor.current,
                 )
             }
             if (label != null) {
