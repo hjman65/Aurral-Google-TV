@@ -314,7 +314,8 @@ fun TrackRow(
     val focused by interaction.collectIsFocusedAsState()
     val shape = RoundedCornerShape(10.dp)
     Surface(
-        onClick = onClick,
+        // On the song already playing, OK pauses or resumes it rather than starting it over.
+        onClick = if (playing) ({ player.toggle() }) else onClick,
         onLongClick = onLongClick,
         modifier = modifier
             .fillMaxWidth()
@@ -327,19 +328,28 @@ fun TrackRow(
             focusedContainerColor = AurralColors.SurfaceHigh,
             focusedContentColor = AurralColors.Text,
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),
+        // No growth on focus: it nudged the row's contents sideways.
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, AurralColors.Brand), shape = shape)),
         interactionSource = interaction,
     ) {
         Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             when {
                 showArtwork -> Artwork(track.artworkUrl, Modifier.size(44.dp), sizeHint = 44.dp, placeholder = Icons.Note, shape = RoundedCornerShape(6.dp))
-                playing -> Icon(Icons.Play, null, tint = AurralColors.Brand, modifier = Modifier.width(36.dp).size(20.dp))
+                // Numbers and icons share one centred slot, so they line up.
+                playing -> Box(Modifier.width(36.dp), contentAlignment = Alignment.Center) {
+                    when {
+                        // Focused, it shows what OK will do; otherwise that this song is on.
+                        focused -> Icon(if (player.isPlaying) Icons.Pause else Icons.Play, if (player.isPlaying) "Pause" else "Play", tint = AurralColors.Brand, modifier = Modifier.size(22.dp))
+                        else -> Icon(Icons.Equalizer, "Playing", tint = if (player.isPlaying) AurralColors.Brand else AurralColors.Subtle, modifier = Modifier.size(20.dp))
+                    }
+                }
                 else -> Text(
                     number?.toString() ?: "",
                     style = MaterialTheme.typography.bodyMedium,
                     color = AurralColors.Subtle,
                     modifier = Modifier.width(36.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
             }
             Spacer(Modifier.width(16.dp))
