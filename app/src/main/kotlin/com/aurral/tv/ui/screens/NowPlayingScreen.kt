@@ -198,10 +198,7 @@ private fun Player(track: Track, panel: Panel, lyricsFocus: FocusRequester, queu
             ActionButton(
                 null,
                 Icons.Shuffle,
-                {
-                    player.toggleShuffle()
-                    actions.toast(if (player.shuffled) "Shuffle on" else "Shuffle off")
-                },
+                { player.toggleShuffle() },
                 focusKey = "np:shuffle",
                 tint = if (player.shuffled) AurralColors.Brand else null,
             )
