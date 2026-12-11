@@ -16,7 +16,9 @@ val keystoreProperties = Properties().apply {
 
 android {
     namespace = "com.aurral.tv"
+    // Compose 1.13 and Coil 3.7 need the Android 37.1 APIs to compile against.
     compileSdk = 37
+    compileSdkMinor = 1
 
     defaultConfig {
         applicationId = "com.aurral.tv"
