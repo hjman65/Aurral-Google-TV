@@ -16,7 +16,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,7 +46,6 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import androidx.tv.material3.MaterialTheme
@@ -99,17 +101,12 @@ fun NowPlayingScreen() {
             ),
         )
         Row(Modifier.fillMaxSize().padding(horizontal = 64.dp, vertical = 40.dp)) {
-            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
-                // The seek bar and buttons below the cover need about 170dp; the
-                // cover takes what is left, so the buttons are never squeezed.
-                val room = maxHeight - 170.dp
-                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
-                    Player(track, panel, room, onPanel = { panel = if (panel == it) Panel.None else it })
-                }
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                Player(track, panel, onPanel = { panel = if (panel == it) Panel.None else it })
             }
             if (panel != Panel.None) {
-                Spacer(Modifier.width(40.dp))
-                Box(Modifier.width(460.dp).fillMaxHeight()) {
+                Spacer(Modifier.width(32.dp))
+                Box(Modifier.width(440.dp).fillMaxHeight()) {
                     when (panel) {
                         Panel.Lyrics -> LyricsPanel(track)
                         Panel.Queue -> QueuePanel()
@@ -121,93 +118,154 @@ fun NowPlayingScreen() {
     }
 }
 
+/**
+ * The cover, title, seek bar and buttons. The cover is laid out last and
+ * takes only the height the rest leaves, so nothing is ever pushed off the
+ * screen. With lyrics or the queue open the column is narrow: the title goes
+ * under the cover and the buttons take two rows.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Player(track: Track, panel: Panel, room: Dp, onPanel: (Panel) -> Unit) {
+private fun Player(track: Track, panel: Panel, onPanel: (Panel) -> Unit) {
     val player = LocalPlayer.current
     val actions = rememberActions()
     val favorites = LocalApp.current.favorites
     val compact = panel != Panel.None
-    val art = (if (compact) 260.dp else 340.dp).coerceAtMost(room).coerceAtLeast(120.dp)
 
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Artwork(track.artworkUrl, Modifier.size(art), sizeHint = art, placeholder = Icons.Note, shape = RoundedCornerShape(16.dp))
-        Spacer(Modifier.width(40.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                when {
-                    player.isBuffering -> "LOADING"
-                    track.isPreview -> "PREVIEW"
-                    player.isPlaying -> "NOW PLAYING"
-                    else -> "PAUSED"
-                },
-                style = MaterialTheme.typography.labelMedium,
-                color = AurralColors.Brand,
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+        if (compact) {
+            Artwork(
+                track.artworkUrl,
+                Modifier.weight(1f, fill = false).sizeIn(maxWidth = 300.dp, maxHeight = 300.dp).aspectRatio(1f, matchHeightConstraintsFirst = true),
+                sizeHint = 300.dp,
+                placeholder = Icons.Note,
+                shape = RoundedCornerShape(14.dp),
             )
-            Text(
-                track.title,
-                style = if (compact) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displaySmall,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(track.artist, style = MaterialTheme.typography.titleLarge, color = AurralColors.Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!track.album.isNullOrBlank()) {
-                Text(track.album!!, style = MaterialTheme.typography.titleSmall, color = AurralColors.Tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(16.dp))
+            TrackTitle(track, compact = true)
+        } else {
+            Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically) {
+                Artwork(
+                    track.artworkUrl,
+                    Modifier.sizeIn(maxWidth = 340.dp, maxHeight = 340.dp).aspectRatio(1f, matchHeightConstraintsFirst = true),
+                    sizeHint = 340.dp,
+                    placeholder = Icons.Note,
+                    shape = RoundedCornerShape(16.dp),
+                )
+                Spacer(Modifier.width(40.dp))
+                Box(Modifier.weight(1f)) { TrackTitle(track, compact = false) }
             }
-            player.error?.let { message ->
-                Text(message, style = MaterialTheme.typography.bodySmall, color = AurralColors.Error, modifier = Modifier.padding(top = 8.dp))
+        }
+        Spacer(Modifier.height(if (compact) 18.dp else 32.dp))
+        SeekBar()
+        Spacer(Modifier.height(if (compact) 16.dp else 24.dp))
+
+        val transport: @Composable () -> Unit = {
+            ActionButton(null, Icons.Previous, { player.previous() }, focusKey = "np:prev")
+            ActionButton(
+                if (player.isPlaying) "Pause" else "Play",
+                if (player.isPlaying) Icons.Pause else Icons.Play,
+                { player.clearError(); player.toggle() },
+                emphasized = true,
+                focusKey = "np:toggle",
+                primary = true,
+            )
+            ActionButton(null, Icons.Next, { player.next() }, focusKey = "np:next")
+        }
+        // Smaller when they get a row of their own under the transport.
+        val extras: @Composable () -> Unit = {
+            ActionButton(null, Icons.Shuffle, {
+                player.shuffleUpNext()
+                actions.toast("Shuffled what's up next")
+            }, focusKey = "np:shuffle", compact = compact)
+            ActionButton(
+                null,
+                if (player.repeatMode == Player.REPEAT_MODE_ONE) Icons.RepeatOne else Icons.Repeat,
+                { player.cycleRepeat() },
+                focusKey = "np:repeat",
+                tint = if (player.repeatMode != Player.REPEAT_MODE_OFF) AurralColors.Brand else null,
+                compact = compact,
+            )
+            val favoriteId = track.favoriteId
+            if (favoriteId != null) {
+                val starred = favoriteId in favorites
+                ActionButton(
+                    null,
+                    if (starred) Icons.Favorite else Icons.FavoriteBorder,
+                    { actions.toggleFavorite(favoriteId, track.title) },
+                    focusKey = "np:favorite",
+                    tint = if (starred) AurralColors.Brand else null,
+                    compact = compact,
+                )
+            }
+            ActionButton(null, Icons.Lyrics, { onPanel(Panel.Lyrics) }, focusKey = "np:lyrics", tint = if (panel == Panel.Lyrics) AurralColors.Brand else null, compact = compact)
+            ActionButton(null, Icons.Queue, { onPanel(Panel.Queue) }, focusKey = "np:queue", tint = if (panel == Panel.Queue) AurralColors.Brand else null, compact = compact)
+            ActionButton(null, Icons.Radio, {
+                val trackId = track.libraryTrackId
+                when {
+                    trackId != null -> actions.radio(track.title, trackIds = listOf(trackId))
+                    track.libraryArtistId != null || track.artistMbid != null ->
+                        actions.radio(track.artist, artists = listOf(RadioArtist(track.libraryArtistId, track.artistMbid, track.artist)))
+                    else -> actions.toast("Radio needs a song from your Library.")
+                }
+            }, focusKey = "np:radio", compact = compact)
+            ActionButton(null, Icons.Album, { actions.trackMenu(track) }, focusKey = "np:more", compact = compact)
+        }
+
+        // FlowRow wraps rather than cutting a button off if a row is too wide.
+        if (compact) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { transport() }
+            Spacer(Modifier.height(12.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { extras() }
+        } else {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                transport()
+                Spacer(Modifier.width(12.dp))
+                extras()
             }
         }
     }
-    Spacer(Modifier.height(36.dp))
-    SeekBar()
-    Spacer(Modifier.height(28.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        ActionButton(null, Icons.Previous, { player.previous() }, focusKey = "np:prev")
-        ActionButton(
-            if (player.isPlaying) "Pause" else "Play",
-            if (player.isPlaying) Icons.Pause else Icons.Play,
-            { player.clearError(); player.toggle() },
-            emphasized = true,
-            focusKey = "np:toggle",
-            primary = true,
-        )
-        ActionButton(null, Icons.Next, { player.next() }, focusKey = "np:next")
-        Spacer(Modifier.width(12.dp))
-        ActionButton(null, Icons.Shuffle, {
-            player.shuffleUpNext()
-            actions.toast("Shuffled what's up next")
-        }, focusKey = "np:shuffle")
-        ActionButton(
-            null,
-            if (player.repeatMode == Player.REPEAT_MODE_ONE) Icons.RepeatOne else Icons.Repeat,
-            { player.cycleRepeat() },
-            focusKey = "np:repeat",
-            tint = if (player.repeatMode != Player.REPEAT_MODE_OFF) AurralColors.Brand else null,
-        )
-        val favoriteId = track.favoriteId
-        if (favoriteId != null) {
-            val starred = favoriteId in favorites
-            ActionButton(
-                null,
-                if (starred) Icons.Favorite else Icons.FavoriteBorder,
-                { actions.toggleFavorite(favoriteId, track.title) },
-                focusKey = "np:favorite",
-                tint = if (starred) AurralColors.Brand else null,
-            )
-        }
-        ActionButton(null, Icons.Lyrics, { onPanel(Panel.Lyrics) }, focusKey = "np:lyrics", tint = if (panel == Panel.Lyrics) AurralColors.Brand else null)
-        ActionButton(null, Icons.Queue, { onPanel(Panel.Queue) }, focusKey = "np:queue", tint = if (panel == Panel.Queue) AurralColors.Brand else null)
-        ActionButton(null, Icons.Radio, {
-            val trackId = track.libraryTrackId
+}
+
+@Composable
+private fun TrackTitle(track: Track, compact: Boolean) {
+    val player = LocalPlayer.current
+    Column {
+        Text(
             when {
-                trackId != null -> actions.radio(track.title, trackIds = listOf(trackId))
-                track.libraryArtistId != null || track.artistMbid != null ->
-                    actions.radio(track.artist, artists = listOf(RadioArtist(track.libraryArtistId, track.artistMbid, track.artist)))
-                else -> actions.toast("Radio needs a song from your Library.")
-            }
-        }, focusKey = "np:radio")
-        ActionButton(null, Icons.Album, { actions.trackMenu(track) }, focusKey = "np:more")
+                player.isBuffering -> "LOADING"
+                track.isPreview -> "PREVIEW"
+                player.isPlaying -> "NOW PLAYING"
+                else -> "PAUSED"
+            },
+            style = MaterialTheme.typography.labelMedium,
+            color = AurralColors.Brand,
+            maxLines = 1,
+        )
+        Text(
+            track.title,
+            style = if (compact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.displaySmall,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            track.artist,
+            style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+            color = AurralColors.Subtle,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (!track.album.isNullOrBlank()) {
+            Text(track.album!!, style = MaterialTheme.typography.titleSmall, color = AurralColors.Tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        player.error?.let { message ->
+            Text(message, style = MaterialTheme.typography.bodySmall, color = AurralColors.Error, maxLines = 2, modifier = Modifier.padding(top = 8.dp))
+        }
     }
 }
 
