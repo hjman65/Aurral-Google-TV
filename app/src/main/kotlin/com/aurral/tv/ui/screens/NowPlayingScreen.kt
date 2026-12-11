@@ -1,8 +1,7 @@
 package com.aurral.tv.ui.screens
 
-import androidx.compose.ui.layout.positionInParent
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.layout.Layout
 import androidx.compose.runtime.remember
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
@@ -25,8 +24,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -124,8 +121,8 @@ fun NowPlayingScreen() {
                 Player(track, panel, lyricsFocus, queueFocus, onPanel = { panel = it })
             }
             if (panel != Panel.None) {
-                Spacer(Modifier.width(32.dp))
-                PanelFrame(if (panel == Panel.Lyrics) "Lyrics" else "Queue", onClose = close, modifier = Modifier.width(440.dp).fillMaxHeight()) {
+                Spacer(Modifier.width(PanelGap))
+                PanelFrame(if (panel == Panel.Lyrics) "Lyrics" else "Queue", onClose = close, modifier = Modifier.width(PanelWidth).fillMaxHeight()) {
                     when (panel) {
                         Panel.Lyrics -> LyricsPanel(track)
                         Panel.Queue -> QueuePanel()
@@ -144,7 +141,6 @@ fun NowPlayingScreen() {
  * under the cover and only play/pause, previous and next stay; the panel
  * has its own close button.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Player(track: Track, panel: Panel, lyricsFocus: FocusRequester, queueFocus: FocusRequester, onPanel: (Panel) -> Unit) {
     val player = LocalPlayer.current
@@ -185,9 +181,6 @@ private fun Player(track: Track, panel: Panel, lyricsFocus: FocusRequester, queu
         SeekBar()
         Spacer(Modifier.height(if (compact) 16.dp else 24.dp))
 
-        // Where previous, play and next sit in the full row, so they stay put
-        // when a panel opens and the other buttons go.
-        var transportX by remember { mutableStateOf<Int?>(null) }
         val transport: @Composable () -> Unit = {
             ActionButton(null, Icons.Previous, { player.previous() }, focusKey = "np:prev")
             ActionButton(
@@ -244,24 +237,12 @@ private fun Player(track: Track, panel: Panel, lyricsFocus: FocusRequester, queu
             ActionButton(null, Icons.Album, { actions.trackMenu(track) }, focusKey = "np:more")
         }
 
-        // FlowRow wraps rather than cutting a button off if the row is too wide.
-        if (compact) {
-            Row(Modifier.startAt(transportX), horizontalArrangement = Arrangement.spacedBy(14.dp)) { transport() }
-        } else {
-            FlowRow(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    Modifier.onPlaced { transportX = it.positionInParent().x.toInt() },
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) { transport() }
-                Spacer(Modifier.width(12.dp))
-                extras()
-            }
-        }
+        ControlRow(
+            transport = { Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) { transport() } },
+            extras = if (compact) null else ({ Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) { extras() } }),
+            // The panel takes this much of the row when it opens.
+            panelInset = if (compact) 0.dp else PanelWidth + PanelGap,
+        )
     }
 }
 
@@ -439,10 +420,44 @@ private fun PanelFrame(title: String, onClose: () -> Unit, modifier: Modifier = 
     }
 }
 
-/** Places the content [x] pixels from the start, or centred when [x] is null, never past either edge. */
-private fun Modifier.startAt(x: Int?) = layout { measurable, constraints ->
-    val placeable = measurable.measure(constraints.copy(minWidth = 0))
-    val width = constraints.maxWidth
-    val room = (width - placeable.width).coerceAtLeast(0)
-    layout(width, placeable.height) { placeable.place((x ?: room / 2).coerceIn(0, room), 0) }
+private val PanelWidth = 440.dp
+private val PanelGap = 32.dp
+
+/**
+ * Previous, play and next always sit in one place: centred in the column
+ * the player keeps when a panel is open (the width less [panelInset]), so
+ * opening or closing a panel doesn't move them. The other buttons follow
+ * after them, or on a line of their own if there isn't room.
+ */
+@Composable
+private fun ControlRow(transport: @Composable () -> Unit, extras: (@Composable () -> Unit)?, panelInset: Dp) {
+    Layout(
+        content = {
+            transport()
+            extras?.invoke()
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val main = measurables[0].measure(loose)
+        val rest = measurables.getOrNull(1)?.measure(loose)
+        val width = constraints.maxWidth
+        val column = (width - panelInset.roundToPx()).coerceIn(main.width, width)
+        val mainX = (column - main.width) / 2
+        val gap = 40.dp.roundToPx()
+        val lineGap = 12.dp.roundToPx()
+        val sameLine = rest == null || mainX + main.width + gap + rest.width <= width
+        val height = when {
+            rest == null -> main.height
+            sameLine -> maxOf(main.height, rest.height)
+            else -> main.height + lineGap + rest.height
+        }
+        layout(width, height) {
+            main.place(mainX, if (sameLine) (height - main.height) / 2 else 0)
+            if (rest != null) {
+                if (sameLine) rest.place(mainX + main.width + gap, (height - rest.height) / 2)
+                else rest.place(mainX.coerceAtMost((width - rest.width).coerceAtLeast(0)), main.height + lineGap)
+            }
+        }
+    }
 }
