@@ -1,5 +1,8 @@
 package com.aurral.tv.ui.screens
 
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Surface
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.layout.Layout
 import androidx.compose.runtime.remember
@@ -107,6 +110,8 @@ fun NowPlayingScreen() {
         returnTo = null
     }
     BackHandler(enabled = panel != Panel.None) { close() }
+    // Whether the lyrics keep the sung line in view; a new song or panel follows again.
+    var lyricsFollow by remember(track.key, panel) { mutableStateOf(true) }
 
     Box(Modifier.fillMaxSize().background(AurralColors.Background)) {
         // The cover, faded far back, tints the whole screen.
@@ -122,9 +127,22 @@ fun NowPlayingScreen() {
             }
             if (panel != Panel.None) {
                 Spacer(Modifier.width(PanelGap))
-                PanelFrame(if (panel == Panel.Lyrics) "Lyrics" else "Queue", onClose = close, modifier = Modifier.width(PanelWidth).fillMaxHeight()) {
+                PanelFrame(
+                    if (panel == Panel.Lyrics) "Lyrics" else "Queue",
+                    onClose = close,
+                    modifier = Modifier.width(PanelWidth).fillMaxHeight(),
+                    action = { closeFocus ->
+                        if (panel == Panel.Lyrics && !lyricsFollow) {
+                            ActionButton("Sync lyrics", Icons.Refresh, {
+                                // Focus moves to the X first, as this button goes away.
+                                runCatching { closeFocus.requestFocus() }
+                                lyricsFollow = true
+                            }, compact = true)
+                        }
+                    },
+                ) { closeFocus ->
                     when (panel) {
-                        Panel.Lyrics -> LyricsPanel(track)
+                        Panel.Lyrics -> LyricsPanel(track, lyricsFollow, { lyricsFollow = false }, { lyricsFollow = true }, closeFocus)
                         Panel.Queue -> QueuePanel()
                         Panel.None -> Unit
                     }
@@ -328,8 +346,14 @@ private fun SeekBar() {
     }
 }
 
+/**
+ * The lyrics. While [following], the list keeps the sung line in view.
+ * Moving onto a line with the remote stops that, so the listener can read
+ * ahead or back ([onBrowse]); OK on a timed line jumps the song there and
+ * follows again. Back, or the Sync button in the header, follows again too.
+ */
 @Composable
-private fun LyricsPanel(track: Track) {
+private fun LyricsPanel(track: Track, following: Boolean, onBrowse: () -> Unit, onSync: () -> Unit, closeFocus: FocusRequester) {
     val player = LocalPlayer.current
     // A TV dims and starts its screensaver when no key is pressed; lyrics are
     // meant to be read, so the screen stays on while they show.
@@ -339,6 +363,10 @@ private fun LyricsPanel(track: Track) {
         view.keepScreenOn = keepOn
         onDispose { view.keepScreenOn = false }
     }
+    BackHandler(enabled = !following) {
+        runCatching { closeFocus.requestFocus() }
+        onSync()
+    }
     val lyrics = query("lyrics/${track.key}", staleMs = 60 * 60_000) { api -> LyricsResult(api.lyrics(track)) }
     val data = lyrics.data
     when {
@@ -347,25 +375,44 @@ private fun LyricsPanel(track: Track) {
         data.lyrics == null -> EmptyView("No lyrics for this song")
         else -> {
             val lines = data.lyrics.lines
+            val synced = data.lyrics.synced
             val position = rememberPlaybackPosition(player)
             val current = data.lyrics.lineAt(position)
             val state = rememberLazyListState()
-            LaunchedEffect(current) {
-                if (current >= 0) state.animateScrollToItem((current - 3).coerceAtLeast(0))
+            LaunchedEffect(current, following) {
+                if (following && current >= 0) state.animateScrollToItem((current - 3).coerceAtLeast(0))
             }
-            LazyColumn(state = state, contentPadding = PaddingValues(vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            LazyColumn(state = state, contentPadding = PaddingValues(vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 itemsIndexed(lines) { index, line ->
-                    Text(
-                        line.value.ifBlank { "♪" },
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = if (index == current) FontWeight.Bold else FontWeight.Normal,
-                        color = when {
-                            !data.lyrics.synced -> AurralColors.Text
-                            index == current -> AurralColors.Text
-                            index < current -> AurralColors.Tertiary
-                            else -> AurralColors.Subtle
+                    val start = line.start.takeIf { synced }
+                    Surface(
+                        onClick = {
+                            if (start != null) {
+                                player.seekTo(start)
+                                onSync()
+                            }
                         },
-                    )
+                        modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onBrowse() },
+                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                        colors = ClickableSurfaceDefaults.colors(
+                            containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                            focusedContainerColor = AurralColors.SurfaceHigh,
+                        ),
+                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+                    ) {
+                        Text(
+                            line.value.ifBlank { "♪" },
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = if (index == current) FontWeight.Bold else FontWeight.Normal,
+                            color = when {
+                                !synced -> AurralColors.Text
+                                index == current -> AurralColors.Text
+                                index < current -> AurralColors.Tertiary
+                                else -> AurralColors.Subtle
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
                 }
             }
         }
@@ -403,7 +450,13 @@ private fun QueuePanel() {
 
 /** Lyrics or the queue, under its name and a button that closes it. Opening it moves focus to that button. */
 @Composable
-private fun PanelFrame(title: String, onClose: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+private fun PanelFrame(
+    title: String,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    action: @Composable (closeFocus: FocusRequester) -> Unit = {},
+    content: @Composable (closeFocus: FocusRequester) -> Unit,
+) {
     val closeFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         runCatching { closeFocus.requestFocus() }
@@ -411,9 +464,11 @@ private fun PanelFrame(title: String, onClose: () -> Unit, modifier: Modifier = 
     Column(modifier) {
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            action(closeFocus)
+            Spacer(Modifier.width(10.dp))
             ActionButton(null, Icons.Close, onClose, Modifier.focusRequester(closeFocus), compact = true)
         }
-        Box(Modifier.weight(1f)) { content() }
+        Box(Modifier.weight(1f)) { content(closeFocus) }
     }
 }
 

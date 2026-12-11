@@ -174,6 +174,14 @@ class PlayerController(private val context: Context) : Player.Listener {
         c.play()
     }
 
+    /** Jumps to [positionMs] in the current song and plays from there. */
+    fun seekTo(positionMs: Long) {
+        val c = controller ?: return
+        val duration = c.duration.takeIf { it != C.TIME_UNSET } ?: Long.MAX_VALUE
+        c.seekTo(positionMs.coerceIn(0, duration))
+        if (!c.isPlaying) c.play()
+    }
+
     fun seekBy(deltaMs: Long) {
         val c = controller ?: return
         val duration = c.duration.takeIf { it != C.TIME_UNSET } ?: return
