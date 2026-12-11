@@ -1,5 +1,13 @@
 package com.aurral.tv.ui.screens
 
+import androidx.tv.material3.Text
+import androidx.tv.material3.MaterialTheme
+import com.aurral.tv.ui.AurralColors
+import com.aurral.tv.ui.components.rememberFocus
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Surface
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -46,6 +54,7 @@ fun SettingsPageScreen(route: Route.SettingsPage) {
         PAGE_PLAYBACK -> PlaybackPage()
         PAGE_HOME -> HomeRowsPage()
         PAGE_SERVER -> ServerPage()
+        PAGE_LICENCES -> LicencesPage()
         else -> EmptyView("This setting isn't in this version of the app")
     }
 }
@@ -506,6 +515,74 @@ fun HeaderEditor(headers: Map<String, String>, onChange: (Map<String, String>) -
                 enabled = valid,
                 focusKey = "header:add",
             )
+        }
+    }
+}
+
+// ------------------------------------------------------------------ licences
+
+private enum class NoticeKind { Heading, Text, Licence }
+
+private class NoticeBlock(val kind: NoticeKind, val text: String)
+
+/**
+ * Splits the notices (a small Markdown file) into headings, paragraphs and
+ * licence text, one block per paragraph, so the remote can step through it.
+ */
+private fun noticeBlocks(markdown: String): List<NoticeBlock> {
+    val blocks = mutableListOf<NoticeBlock>()
+    val lines = mutableListOf<String>()
+    var inLicence = false
+    fun flush() {
+        val text = lines.joinToString("\n").trimEnd()
+        if (text.isNotBlank()) blocks += NoticeBlock(if (inLicence) NoticeKind.Licence else NoticeKind.Text, text)
+        lines.clear()
+    }
+    for (line in markdown.lines()) {
+        when {
+            line.startsWith("```") -> { flush(); inLicence = !inLicence }
+            !inLicence && line.startsWith("#") -> { flush(); blocks += NoticeBlock(NoticeKind.Heading, line.trimStart('#').trim()) }
+            line.isBlank() -> flush()
+            else -> lines += line.replace("**", "")
+        }
+    }
+    flush()
+    return blocks
+}
+
+@Composable
+private fun LicencesPage() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val blocks = remember {
+        runCatching { context.assets.open("third_party_notices.md").bufferedReader().use { it.readText() } }
+            .map(::noticeBlocks)
+            .getOrDefault(emptyList())
+            .filterNot { it.kind == NoticeKind.Heading && it.text == "Third-party notices" }
+    }
+    SettingsList {
+        item("title") { PageTitle("Licences", "Aurral's logo and the libraries this app is built with") }
+        itemsIndexed(blocks) { index, block ->
+            Surface(
+                onClick = {},
+                modifier = Modifier.widthIn(max = 1000.dp).fillMaxWidth().rememberFocus("licence:$index", primary = index == 0),
+                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                colors = ClickableSurfaceDefaults.colors(
+                    containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                    focusedContainerColor = AurralColors.Surface,
+                ),
+                scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+            ) {
+                Text(
+                    block.text,
+                    style = when (block.kind) {
+                        NoticeKind.Heading -> MaterialTheme.typography.titleLarge
+                        NoticeKind.Text -> MaterialTheme.typography.bodyLarge
+                        NoticeKind.Licence -> MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                    },
+                    color = if (block.kind == NoticeKind.Licence) AurralColors.Subtle else AurralColors.Text,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = if (block.kind == NoticeKind.Heading) 10.dp else 6.dp),
+                )
+            }
         }
     }
 }

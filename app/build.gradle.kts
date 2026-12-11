@@ -62,6 +62,32 @@ android {
     }
 }
 
+// THIRD_PARTY_NOTICES.md in the project root is copied into the app's assets,
+// so Settings → About → Licences shows exactly what the repository does.
+abstract class CopyNotices : DefaultTask() {
+    @get:InputFile
+    abstract val source: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val out = outputDir.get().asFile
+        out.mkdirs()
+        source.get().asFile.copyTo(out.resolve("third_party_notices.md"), overwrite = true)
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val copy = tasks.register<CopyNotices>("copy${variant.name.replaceFirstChar { it.uppercase() }}Notices") {
+            source.set(rootProject.layout.projectDirectory.file("THIRD_PARTY_NOTICES.md"))
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(copy, CopyNotices::outputDir)
+    }
+}
+
 dependencies {
     implementation(project(":core"))
 

@@ -149,7 +149,7 @@ fun ConnectScreen() {
     Row(Modifier.fillMaxSize().padding(horizontal = 96.dp, vertical = 64.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Image(painterResource(R.drawable.ic_launcher_foreground), contentDescription = null, modifier = Modifier.size(140.dp))
-            Text("Aurral", style = MaterialTheme.typography.displaySmall)
+            Text("Aurral TV", style = MaterialTheme.typography.displaySmall)
             Spacer(Modifier.height(12.dp))
             Text(
                 "Your music, from your own server, on the big screen.",

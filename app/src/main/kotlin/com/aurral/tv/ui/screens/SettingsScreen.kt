@@ -130,11 +130,20 @@ fun SettingsScreen() {
         item("about-title") { SectionTitle("About") }
         item("version") {
             SettingRow(
-                "Aurral for Google TV ${BuildConfig.VERSION_NAME}",
+                "Aurral TV ${BuildConfig.VERSION_NAME}",
                 value = session.serverVersion?.let { "Server: Aurral $it" },
                 body = "An unofficial client for Aurral. Hold OK on any song, album or artist for more options.",
                 onClick = null,
                 focusKey = "settings:version",
+            )
+        }
+        item("licences") {
+            SettingRow(
+                "Licences",
+                body = "Aurral's logo and the open-source libraries this app is built with, and their licences.",
+                onClick = { nav.push(Route.SettingsPage(PAGE_LICENCES)) },
+                focusKey = "settings:licences",
+                opensPage = true,
             )
         }
         item("signout") {
@@ -165,6 +174,7 @@ internal const val PAGE_LISTENING = "listening"
 internal const val PAGE_PLAYBACK = "playback"
 internal const val PAGE_HOME = "home"
 internal const val PAGE_SERVER = "server"
+internal const val PAGE_LICENCES = "licences"
 
 /** The Discover sections Home can show, with their names on the TV. */
 internal val HOME_SECTIONS = linkedMapOf(

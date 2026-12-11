@@ -50,7 +50,7 @@ https://github.com/hjman65/Aurral-Google-TV/releases/latest/download/aurral-tv.a
 3. **Download the app.** Open Downloader, allow it to access files if asked, select the address box and type the link above. Typing is easier with the Google TV app on your phone, which works as a keyboard. Press **Go**.
 4. **Allow the install.** The first time, the TV says Downloader isn't allowed to install apps. Choose **Settings**, turn on **Downloader**, then press **Back**.
 5. **Install.** Choose **Install**, then **Done**. Downloader offers to delete the downloaded file; you can.
-6. **Open it.** Aurral is now in your apps. To pin it to the home screen, go to **Apps**, hold **OK** on Aurral and choose **Add to favorites**.
+6. **Open it.** **Aurral TV** is now in your apps. To pin it to the home screen, go to **Apps**, hold **OK** on Aurral TV and choose **Add to favorites**.
 
 If your TV's menus differ, the setting from step 4 is usually under **Settings → Apps → Security & restrictions → Unknown sources** (or **Install unknown apps**).
 
@@ -152,4 +152,4 @@ MIT; see [LICENSE](LICENSE). To report a security problem, see [SECURITY.md](SEC
 
 ## Credits
 
-Aurral and its logo are by [lklynet](https://github.com/lklynet/aurral) under the MIT License. The launcher icon and TV banner are made from that logo. This is an unofficial client and isn't endorsed by the Aurral project.
+Aurral and its logo are by [lklynet](https://github.com/lklynet/aurral) under the MIT License. The launcher icon and TV banner are made from that logo; its licence notice, and those of the libraries the app is built with, are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and in the app under **Settings → About → Licences**. This is an unofficial client and isn't endorsed by the Aurral project.
