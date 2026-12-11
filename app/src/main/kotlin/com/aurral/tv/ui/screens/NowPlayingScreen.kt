@@ -131,15 +131,6 @@ fun NowPlayingScreen() {
                     if (panel == Panel.Lyrics) "Lyrics" else "Queue",
                     onClose = close,
                     modifier = Modifier.width(PanelWidth).fillMaxHeight(),
-                    action = { closeFocus ->
-                        if (panel == Panel.Lyrics && !lyricsFollow) {
-                            ActionButton("Sync lyrics", Icons.Refresh, {
-                                // Focus moves to the X first, as this button goes away.
-                                runCatching { closeFocus.requestFocus() }
-                                lyricsFollow = true
-                            }, compact = true)
-                        }
-                    },
                 ) { closeFocus ->
                     when (panel) {
                         Panel.Lyrics -> LyricsPanel(track, lyricsFollow, { lyricsFollow = false }, { lyricsFollow = true }, closeFocus)
@@ -350,7 +341,7 @@ private fun SeekBar() {
  * The lyrics. While [following], the list keeps the sung line in view.
  * Moving onto a line with the remote stops that, so the listener can read
  * ahead or back ([onBrowse]); OK on a timed line jumps the song there and
- * follows again. Back, or the Sync button in the header, follows again too.
+ * follows again. Back, or the sync button beside the line, follows again too.
  */
 @Composable
 private fun LyricsPanel(track: Track, following: Boolean, onBrowse: () -> Unit, onSync: () -> Unit, closeFocus: FocusRequester) {
@@ -385,6 +376,10 @@ private fun LyricsPanel(track: Track, following: Boolean, onBrowse: () -> Unit, 
             LazyColumn(state = state, contentPadding = PaddingValues(vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 itemsIndexed(lines) { index, line ->
                     val start = line.start.takeIf { synced }
+                    // While browsing, the line the remote is on (or its sync button) shows a
+                    // small button to its right: Right, then OK, follows the song again.
+                    var here by remember { mutableStateOf(false) }
+                    Row(Modifier.fillMaxWidth().onFocusChanged { here = it.hasFocus }, verticalAlignment = Alignment.CenterVertically) {
                     Surface(
                         onClick = {
                             if (start != null) {
@@ -392,7 +387,7 @@ private fun LyricsPanel(track: Track, following: Boolean, onBrowse: () -> Unit, 
                                 onSync()
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onBrowse() },
+                        modifier = Modifier.weight(1f).onFocusChanged { if (it.isFocused) onBrowse() },
                         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
                         colors = ClickableSurfaceDefaults.colors(
                             containerColor = androidx.compose.ui.graphics.Color.Transparent,
@@ -412,6 +407,17 @@ private fun LyricsPanel(track: Track, following: Boolean, onBrowse: () -> Unit, 
                             },
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         )
+                    }
+                    // The space is kept on every line so text doesn't rewrap when it shows.
+                    Box(Modifier.padding(start = 6.dp).width(44.dp), contentAlignment = Alignment.Center) {
+                        if (here && synced && !following) {
+                            ActionButton(null, Icons.Refresh, {
+                                // Focus goes to the X, as this button goes away.
+                                runCatching { closeFocus.requestFocus() }
+                                onSync()
+                            }, compact = true)
+                        }
+                    }
                     }
                 }
             }
