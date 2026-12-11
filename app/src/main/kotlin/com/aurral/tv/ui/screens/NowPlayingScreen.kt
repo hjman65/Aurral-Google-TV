@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,6 +43,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import androidx.tv.material3.MaterialTheme
@@ -96,9 +98,14 @@ fun NowPlayingScreen() {
                 Brush.horizontalGradient(listOf(AurralColors.Background.copy(alpha = 0.55f), AurralColors.Background.copy(alpha = 0.92f))),
             ),
         )
-        Row(Modifier.fillMaxSize().padding(horizontal = 64.dp, vertical = 48.dp)) {
-            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
-                Player(track, panel, onPanel = { panel = if (panel == it) Panel.None else it })
+        Row(Modifier.fillMaxSize().padding(horizontal = 64.dp, vertical = 40.dp)) {
+            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+                // The seek bar and buttons below the cover need about 170dp; the
+                // cover takes what is left, so the buttons are never squeezed.
+                val room = maxHeight - 170.dp
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+                    Player(track, panel, room, onPanel = { panel = if (panel == it) Panel.None else it })
+                }
             }
             if (panel != Panel.None) {
                 Spacer(Modifier.width(40.dp))
@@ -115,12 +122,12 @@ fun NowPlayingScreen() {
 }
 
 @Composable
-private fun Player(track: Track, panel: Panel, onPanel: (Panel) -> Unit) {
+private fun Player(track: Track, panel: Panel, room: Dp, onPanel: (Panel) -> Unit) {
     val player = LocalPlayer.current
     val actions = rememberActions()
     val favorites = LocalApp.current.favorites
     val compact = panel != Panel.None
-    val art = if (compact) 260.dp else 340.dp
+    val art = (if (compact) 260.dp else 340.dp).coerceAtMost(room).coerceAtLeast(120.dp)
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         Artwork(track.artworkUrl, Modifier.size(art), sizeHint = art, placeholder = Icons.Note, shape = RoundedCornerShape(16.dp))
