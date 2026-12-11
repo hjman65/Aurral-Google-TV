@@ -1,0 +1,357 @@
+@file:OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
+
+package com.aurral.tv.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Border
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Icon
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Surface
+import androidx.tv.material3.Text
+import coil3.compose.AsyncImage
+import com.aurral.tv.core.Track
+import com.aurral.tv.core.formatDuration
+import com.aurral.tv.playback.artworkUrl
+import com.aurral.tv.ui.AurralColors
+import com.aurral.tv.ui.Icons
+import com.aurral.tv.ui.LocalApi
+import com.aurral.tv.ui.LocalApp
+import com.aurral.tv.ui.LocalPlayer
+
+/** Horizontal room the screens keep from the TV's edges. */
+val ScreenPadding = 48.dp
+
+/** Artwork that falls back to an icon on a dark gradient while it loads or when there is none. */
+@Composable
+fun Artwork(
+    url: String?,
+    modifier: Modifier = Modifier,
+    sizeHint: Dp = 200.dp,
+    placeholder: ImageVector = Icons.Album,
+    shape: Shape = RoundedCornerShape(12.dp),
+) {
+    val api = LocalApi.current
+    val px = with(LocalDensity.current) { sizeHint.roundToPx() }
+    Box(
+        modifier
+            .clip(shape)
+            .background(Brush.linearGradient(listOf(AurralColors.SurfaceHigh, AurralColors.Surface))),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(placeholder, contentDescription = null, tint = AurralColors.Tertiary, modifier = Modifier.fillMaxSize(0.34f))
+        val resolved = remember(url, px) { artworkUrl(api, url, px) }
+        if (resolved != null) {
+            AsyncImage(
+                model = resolved,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun cardBorder(shape: Shape) = ClickableSurfaceDefaults.border(
+    focusedBorder = Border(BorderStroke(3.dp, AurralColors.Brand), inset = 0.dp, shape = shape),
+)
+
+/** A square (or round, for artists) card with a title and subtitle under it. */
+@Composable
+fun MediaCard(
+    title: String,
+    subtitle: String?,
+    artwork: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    width: Dp = 180.dp,
+    round: Boolean = false,
+    placeholder: ImageVector = if (round) Icons.Person else Icons.Album,
+    focusKey: String? = null,
+    primary: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val shape = if (round) CircleShape else RoundedCornerShape(12.dp)
+    Column(modifier.width(width)) {
+        Surface(
+            onClick = onClick,
+            onLongClick = onLongClick,
+            modifier = Modifier
+                .size(width)
+                .then(if (focusKey != null) Modifier.rememberFocus(focusKey, primary) else Modifier),
+            shape = ClickableSurfaceDefaults.shape(shape),
+            colors = ClickableSurfaceDefaults.colors(containerColor = AurralColors.Surface, focusedContainerColor = AurralColors.Surface),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
+            border = cardBorder(shape),
+            interactionSource = interaction,
+        ) {
+            Artwork(artwork, Modifier.fillMaxSize(), sizeHint = width, placeholder = placeholder, shape = shape)
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmall,
+            color = if (focused) AurralColors.Text else AurralColors.Text.copy(alpha = 0.92f),
+            maxLines = 1,
+            overflow = if (focused) TextOverflow.Clip else TextOverflow.Ellipsis,
+            textAlign = if (round) androidx.compose.ui.text.style.TextAlign.Center else null,
+            modifier = Modifier.fillMaxWidth().then(if (focused) Modifier.basicMarquee() else Modifier),
+        )
+        if (!subtitle.isNullOrBlank()) {
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = AurralColors.Subtle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = if (round) androidx.compose.ui.text.style.TextAlign.Center else null,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+/** A wide card for an action, such as resuming a queue or starting radio. */
+@Composable
+fun ActionCard(
+    title: String,
+    subtitle: String?,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    artwork: String? = null,
+    focusKey: String? = null,
+    primary: Boolean = false,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .width(340.dp)
+            .height(112.dp)
+            .then(if (focusKey != null) Modifier.rememberFocus(focusKey, primary) else Modifier),
+        shape = ClickableSurfaceDefaults.shape(shape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = AurralColors.Surface,
+            focusedContainerColor = AurralColors.SurfaceHigh,
+            contentColor = AurralColors.Text,
+            focusedContentColor = AurralColors.Text,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
+        border = cardBorder(shape),
+    ) {
+        Row(Modifier.fillMaxSize().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(84.dp).clip(RoundedCornerShape(10.dp)).background(AurralColors.Brand.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (artwork != null) {
+                    Artwork(artwork, Modifier.fillMaxSize(), sizeHint = 84.dp, shape = RoundedCornerShape(10.dp))
+                } else {
+                    Icon(icon, null, tint = AurralColors.Brand, modifier = Modifier.size(40.dp))
+                }
+            }
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!subtitle.isNullOrBlank()) {
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = AurralColors.Subtle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+/** A titled row of cards that remembers which card had focus when the listener comes back to it. */
+@Composable
+fun Shelf(title: String, modifier: Modifier = Modifier, content: LazyListScope.() -> Unit) {
+    Column(modifier.fillMaxWidth()) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.padding(start = ScreenPadding, bottom = 4.dp),
+        )
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().focusRestorer(),
+            contentPadding = PaddingValues(horizontal = ScreenPadding, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(22.dp),
+            content = content,
+        )
+    }
+}
+
+/** A pill button: grey at rest, Aurral's lime when focused. */
+@Composable
+fun ActionButton(
+    label: String?,
+    icon: ImageVector?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    emphasized: Boolean = false,
+    enabled: Boolean = true,
+    focusKey: String? = null,
+    primary: Boolean = false,
+    tint: Color? = null,
+) {
+    val shape = RoundedCornerShape(50)
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier
+            .height(48.dp)
+            .then(if (focusKey != null) Modifier.rememberFocus(focusKey, primary) else Modifier),
+        shape = ClickableSurfaceDefaults.shape(shape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (emphasized) AurralColors.Brand.copy(alpha = 0.22f) else AurralColors.SurfaceHigh,
+            contentColor = if (emphasized) AurralColors.BrandStrong else AurralColors.Text,
+            focusedContainerColor = AurralColors.Brand,
+            focusedContentColor = Color.Black,
+            disabledContainerColor = AurralColors.Surface,
+            disabledContentColor = AurralColors.Tertiary,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
+    ) {
+        Row(
+            Modifier.padding(horizontal = if (label == null) 12.dp else 22.dp).height(48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (icon != null) {
+                Icon(
+                    icon,
+                    contentDescription = label,
+                    modifier = Modifier.size(24.dp),
+                    tint = tint ?: androidx.tv.material3.LocalContentColor.current,
+                )
+            }
+            if (label != null) Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        }
+    }
+}
+
+/** One song in a list: number or cover, title and artist, length, and a heart when starred. */
+@Composable
+fun TrackRow(
+    track: Track,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    number: Int? = null,
+    showArtwork: Boolean = number == null,
+    showAlbum: Boolean = false,
+    focusKey: String? = null,
+    primary: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
+    status: String? = null,
+) {
+    val player = LocalPlayer.current
+    val favorites = LocalApp.current.favorites
+    val playing = player.current?.key == track.key
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(10.dp)
+    Surface(
+        onClick = onClick,
+        onLongClick = onLongClick,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .then(if (focusKey != null) Modifier.rememberFocus(focusKey, primary) else Modifier),
+        shape = ClickableSurfaceDefaults.shape(shape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color.Transparent,
+            contentColor = AurralColors.Text,
+            focusedContainerColor = AurralColors.SurfaceHigh,
+            focusedContentColor = AurralColors.Text,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),
+        border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, AurralColors.Brand), shape = shape)),
+        interactionSource = interaction,
+    ) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            when {
+                showArtwork -> Artwork(track.artworkUrl, Modifier.size(44.dp), sizeHint = 44.dp, placeholder = Icons.Note, shape = RoundedCornerShape(6.dp))
+                playing -> Icon(Icons.Play, null, tint = AurralColors.Brand, modifier = Modifier.width(36.dp).size(20.dp))
+                else -> Text(
+                    number?.toString() ?: "",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = AurralColors.Subtle,
+                    modifier = Modifier.width(36.dp),
+                )
+            }
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    track.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (playing) AurralColors.Brand else if (track.isPlayable) AurralColors.Text else AurralColors.Tertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (focused) Modifier.basicMarquee() else Modifier,
+                )
+                val secondLine = listOfNotNull(track.artist, track.album.takeIf { showAlbum }).joinToString(" · ")
+                Text(secondLine, style = MaterialTheme.typography.bodySmall, color = AurralColors.Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (status != null) {
+                Text(status, style = MaterialTheme.typography.labelMedium, color = AurralColors.Warning, modifier = Modifier.padding(horizontal = 12.dp))
+            } else if (track.isPreview && track.isPlayable) {
+                Text("Preview", style = MaterialTheme.typography.labelMedium, color = AurralColors.Tertiary, modifier = Modifier.padding(horizontal = 12.dp))
+            }
+            if (track.favoriteId in favorites) {
+                Icon(Icons.Favorite, "Favorite", tint = AurralColors.Brand, modifier = Modifier.padding(horizontal = 8.dp).size(18.dp))
+            }
+            Text(
+                formatDuration(track.durationMs).takeIf { track.durationMs != null } ?: "",
+                style = MaterialTheme.typography.bodySmall,
+                color = AurralColors.Subtle,
+                modifier = Modifier.width(56.dp),
+                textAlign = androidx.compose.ui.text.style.TextAlign.End,
+            )
+        }
+    }
+}
+
+@Composable
+fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    Text(text, style = MaterialTheme.typography.titleLarge, modifier = modifier.padding(top = 18.dp, bottom = 6.dp))
+}

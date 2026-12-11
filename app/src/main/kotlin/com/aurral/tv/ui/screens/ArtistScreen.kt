@@ -1,0 +1,176 @@
+package com.aurral.tv.ui.screens
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.aurral.tv.core.LibAlbum
+import com.aurral.tv.core.LibArtist
+import com.aurral.tv.core.RadioArtist
+import com.aurral.tv.core.ReleaseGroup
+import com.aurral.tv.core.artistImagePath
+import com.aurral.tv.core.favoriteEntityId
+import com.aurral.tv.core.releaseGroupCoverPath
+import com.aurral.tv.core.toTrack
+import com.aurral.tv.data.query
+import com.aurral.tv.ui.AurralColors
+import com.aurral.tv.ui.Icons
+import com.aurral.tv.ui.LocalApp
+import com.aurral.tv.ui.LocalNavigator
+import com.aurral.tv.ui.components.ActionButton
+import com.aurral.tv.ui.components.ErrorView
+import com.aurral.tv.ui.components.Loading
+import com.aurral.tv.ui.components.MediaCard
+import com.aurral.tv.ui.components.ScreenPadding
+import com.aurral.tv.ui.components.SectionTitle
+import com.aurral.tv.ui.components.Shelf
+import com.aurral.tv.ui.components.TrackRow
+import com.aurral.tv.ui.nav.Route
+import com.aurral.tv.ui.rememberActions
+
+private data class LibrarySide(val artistId: String?, val artist: LibArtist?, val albums: List<LibAlbum>)
+
+@Composable
+fun ArtistScreen(route: Route.Artist) {
+    val actions = rememberActions()
+    val favorites = LocalApp.current.favorites
+
+    // The Library side: the artist's albums, found by Library id or, failing that, by MBID.
+    val library = query("artist/lib/${route.libraryId}/${route.mbid}", staleMs = 30_000) { api ->
+        val id = route.libraryId ?: route.mbid?.let { mbid ->
+            runCatching { api.artistLookup(mbid) }.getOrNull()?.takeIf { it.exists }?.libraryArtistId
+        }
+        if (id == null) LibrarySide(null, null, emptyList())
+        else api.artistAlbums(id).let { (artist, albums) -> LibrarySide(id, artist, albums) }
+    }
+    val lib = library.data
+    val mbid = route.mbid ?: lib?.artist?.mbid
+
+    // The catalogue side, from MusicBrainz and Last.fm through Aurral. Each part may fail alone.
+    val details = if (mbid != null) query("artist/details/$mbid", staleMs = 10 * 60_000) { api -> api.artistDetails(mbid) } else null
+    val popular = if (mbid != null) query("artist/popular/$mbid", staleMs = 10 * 60_000) { api ->
+        api.artistPreview(mbid, route.name).map { it.toTrack(route.name, mbid) }
+    } else null
+    val similar = if (mbid != null) query("artist/similar/$mbid", staleMs = 10 * 60_000) { api -> api.similarArtists(mbid) } else null
+
+    if (lib == null) {
+        if (library.error != null && details?.data == null) return ErrorView(library.error!!, library::refresh)
+        if (library.loading) return Loading()
+    }
+    val libraryId = lib?.artistId
+    val albums = lib?.albums.orEmpty()
+    val name = lib?.artist?.displayName ?: details?.data?.name?.takeIf { it.isNotBlank() } ?: route.name
+    val favoriteId = lib?.artist?.identityKey?.let { favoriteEntityId("artist", it) }
+    val inLibrary = albums.isNotEmpty()
+    val ownedGroups = albums.mapNotNull { it.releaseGroupMbid }.toSet()
+    val ownedTitles = albums.map { it.displayTitle.lowercase() }.toSet()
+    val discography = details?.data?.releaseGroups.orEmpty()
+        .filter { it.id !in ownedGroups && it.title.lowercase() !in ownedTitles }
+        .sortedByDescending { it.firstReleaseDate ?: "" }
+    val studio = discography.filter { it.primaryType.equals("Album", true) && it.secondaryTypes.isEmpty() }
+    val other = discography - studio.toSet()
+    val bio = details?.data?.let { it.bio ?: it.overview }?.takeIf { it.isNotBlank() }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp)) {
+        item("header") {
+            DetailHeader(
+                artwork = lib?.artist?.coverUrl ?: mbid?.let { artistImagePath(it) },
+                eyebrow = "Artist",
+                title = name,
+                subtitle = details?.data?.genres?.take(3)?.joinToString(", ")?.replaceFirstChar { it.uppercase() },
+                round = true,
+                detail = bio?.let { if (inLibrary) "${albumCount(albums.size)} in your Library · $it" else it }
+                    ?: if (inLibrary) "${albumCount(albums.size)} in your Library" else "Not in your Library",
+            ) {
+                if (inLibrary && libraryId != null) {
+                    val load: suspend (com.aurral.tv.core.AurralApi) -> List<com.aurral.tv.core.Track> = { api ->
+                        api.artistQueue(mbid ?: libraryId).map { it.toTrack() }
+                    }
+                    ActionButton("Play", Icons.Play, { actions.playLoaded(load = load) }, emphasized = true, focusKey = "artist:play", primary = true)
+                    ActionButton("Shuffle", Icons.Shuffle, { actions.playLoaded(shuffle = true, load = load) }, focusKey = "artist:shuffle")
+                    ActionButton("Radio", Icons.Radio, {
+                        actions.radio(name, artists = listOf(RadioArtist(libraryId, mbid, name)))
+                    }, focusKey = "artist:radio")
+                } else {
+                    val clips = popular?.data.orEmpty()
+                    ActionButton("Play top songs", Icons.Play, { actions.play(clips) }, enabled = clips.isNotEmpty(), emphasized = true, focusKey = "artist:previews", primary = true)
+                }
+                if (favoriteId != null) {
+                    val starred = favoriteId in favorites
+                    ActionButton(
+                        null,
+                        if (starred) Icons.Favorite else Icons.FavoriteBorder,
+                        { actions.toggleFavorite(favoriteId, name) },
+                        focusKey = "artist:favorite",
+                        tint = if (starred) AurralColors.Brand else null,
+                    )
+                }
+            }
+        }
+
+        if (albums.isNotEmpty()) {
+            item("library") {
+                Shelf("In your Library") {
+                    items(albums, key = { it.id }) { AlbumCard(it, "artist:album:${it.id}", showArtist = false) }
+                }
+            }
+        }
+
+        val top = popular?.data.orEmpty().filter { it.isPlayable }.take(5)
+        if (top.isNotEmpty()) {
+            item("popular-title") { SectionTitle("Popular", Modifier.padding(horizontal = ScreenPadding)) }
+            itemsIndexed(top, key = { _, track -> "popular:${track.key}" }) { index, track ->
+                Box(Modifier.padding(start = ScreenPadding - 14.dp, end = ScreenPadding)) {
+                    TrackRow(
+                        track,
+                        onClick = { actions.play(top, index) },
+                        onLongClick = { actions.trackMenu(track, top, index) },
+                        showAlbum = true,
+                        focusKey = "artist:popular:$index",
+                    )
+                }
+            }
+        }
+
+        if (studio.isNotEmpty()) item("studio") { ReleaseShelf("Albums", studio, name, mbid) }
+        if (other.isNotEmpty()) item("other") { ReleaseShelf("Singles, EPs and more", other, name, mbid) }
+
+        val similarArtists = similar?.data.orEmpty()
+        if (similarArtists.isNotEmpty()) {
+            item("similar") {
+                Shelf("Fans also like") {
+                    items(similarArtists, key = { it.id }) {
+                        CatalogArtistCard(it.id, it.name, it.image, subtitle = null, focusKey = "artist:similar:${it.id}")
+                    }
+                }
+            }
+        }
+        if (details?.loading == true && details.data == null) item("loading") { Loading(Modifier.padding(24.dp), "Looking up the discography…") }
+    }
+}
+
+@Composable
+private fun ReleaseShelf(title: String, releases: List<ReleaseGroup>, artistName: String, artistMbid: String?) {
+    val nav = LocalNavigator.current
+    Shelf(title) {
+        items(releases, key = { it.id }) { release ->
+            MediaCard(
+                title = release.title,
+                subtitle = listOfNotNull(release.year, release.secondaryTypes.firstOrNull() ?: release.primaryType).joinToString(" · "),
+                artwork = releaseGroupCoverPath(release.id, artistName, release.title),
+                onClick = {
+                    nav.push(Route.Album(releaseGroupMbid = release.id, title = release.title, artist = artistName, artistMbid = artistMbid))
+                },
+                focusKey = "artist:release:${release.id}",
+            )
+        }
+    }
+}
+
+private fun albumCount(count: Int) = if (count == 1) "1 album" else "$count albums"

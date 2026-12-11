@@ -1,0 +1,254 @@
+package com.aurral.tv.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
+import com.aurral.tv.core.LibAlbum
+import com.aurral.tv.core.artistImagePath
+import com.aurral.tv.core.toTrack
+import com.aurral.tv.data.query
+import com.aurral.tv.ui.AurralColors
+import com.aurral.tv.ui.Icons
+import com.aurral.tv.ui.LocalApp
+import com.aurral.tv.ui.LocalNavigator
+import com.aurral.tv.ui.LocalPlayer
+import com.aurral.tv.ui.LocalSession
+import com.aurral.tv.ui.components.ActionCard
+import com.aurral.tv.ui.components.MediaCard
+import com.aurral.tv.ui.components.ScreenPadding
+import com.aurral.tv.ui.components.Shelf
+import com.aurral.tv.ui.nav.Route
+import com.aurral.tv.ui.rememberActions
+import java.time.LocalTime
+
+/**
+ * Rows of what to play next: pick up where another device left off, radio,
+ * what was played and added lately, Aurral's playlists for the listener, and
+ * its recommendations. Rows with nothing in them stay hidden.
+ */
+@Composable
+fun HomeScreen() {
+    val session = LocalSession.current
+    val app = LocalApp.current
+    val player = LocalPlayer.current
+    val nav = LocalNavigator.current
+    val actions = rememberActions()
+
+    val savedQueue = query("play-queue", staleMs = 15_000) { it.playQueue() }
+    val played = query("albums/played") { api -> api.library("albums", pageSize = 24, sort = "played", direction = "asc").albums }
+    val added = query("albums/newest") { api -> api.library("albums", pageSize = 24, sort = "newest", direction = "asc").albums }
+    val madeForYou = query("made-for-you", staleMs = 10 * 60_000) { it.madeForYou().all }
+    val discover = query("discover", staleMs = 10 * 60_000) { it.discover() }
+    val playlists = query("playlists") { api -> if (session.user?.canOpenPlaylists == false) null else api.playlists() }
+    val browse = query("browse/featured", staleMs = 60 * 60_000) { it.browseShelf(featured = true) }
+
+    val greeting = when (LocalTime.now().hour) {
+        in 5..11 -> "Good morning"
+        in 12..17 -> "Good afternoon"
+        else -> "Good evening"
+    }
+
+    LazyColumn(
+        state = rememberLazyListState(),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 36.dp, bottom = 48.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        item("greeting") {
+            Column(Modifier.padding(horizontal = ScreenPadding)) {
+                Text(
+                    session.user?.username?.let { "$greeting, $it" } ?: greeting,
+                    style = MaterialTheme.typography.headlineMedium,
+                )
+                Text(
+                    app.store.session.value?.serverUrl?.removePrefix("http://")?.removePrefix("https://").orEmpty(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = AurralColors.Subtle,
+                )
+            }
+        }
+
+        item("start") {
+            Shelf("Start listening") {
+                val queue = savedQueue.data
+                if (queue != null && queue.tracks.isNotEmpty() && !player.hasQueue) {
+                    val track = queue.tracks.getOrNull(queue.currentIndex) ?: queue.tracks.first()
+                    item("resume") {
+                        ActionCard(
+                            title = "Pick up where you left off",
+                            subtitle = "${track.title} · ${track.artist}" + (queue.changedBy.takeIf { it.isNotBlank() }?.let { "\nFrom $it" } ?: ""),
+                            icon = Icons.Play,
+                            artwork = track.artworkUrl,
+                            onClick = {
+                                player.play(queue.tracks.map { it.toTrack() }, queue.currentIndex, startPositionMs = queue.positionMs)
+                                nav.push(Route.NowPlaying)
+                            },
+                            focusKey = "resume",
+                            primary = true,
+                        )
+                    }
+                }
+                if (player.hasQueue) {
+                    item("now") {
+                        ActionCard(
+                            title = player.current?.title ?: "Now playing",
+                            subtitle = player.current?.artist,
+                            icon = Icons.Play,
+                            artwork = player.current?.artworkUrl,
+                            onClick = { nav.push(Route.NowPlaying) },
+                            focusKey = "now",
+                            primary = true,
+                        )
+                    }
+                }
+                item("radio") {
+                    ActionCard(
+                        title = "Your Radio",
+                        subtitle = "Endless music like what you've played lately",
+                        icon = Icons.Radio,
+                        onClick = { startYourRadio(actions) },
+                        focusKey = "radio",
+                        primary = queue == null || queue.tracks.isEmpty(),
+                    )
+                }
+                item("shuffle") {
+                    ActionCard(
+                        title = "Shuffle your Library",
+                        subtitle = "Everything, in any order",
+                        icon = Icons.Shuffle,
+                        onClick = { shuffleLibrary(actions) },
+                        focusKey = "shuffle",
+                    )
+                }
+            }
+        }
+
+        albumShelf("played", "Recently played", played.data)
+        playlistShelf("made", "Made for you", madeForYou.data)
+        albumShelf("added", "Recently added", added.data)
+
+        val yours = playlists.data
+        if (yours != null && (yours.flows.isNotEmpty() || yours.staticPlaylists.isNotEmpty())) {
+            item("yours") {
+                Shelf("Your playlists") {
+                    items(yours.flows, key = { "f:${it.id}" }) { flow ->
+                        MediaCard(
+                            title = flow.name,
+                            subtitle = "Flow",
+                            artwork = "/api/playlists/artwork/${flow.id}" + (flow.artworkRevision?.let { "?v=$it" } ?: ""),
+                            placeholder = Icons.Playlists,
+                            onClick = { nav.push(Route.Playlist(flow.id, flow.name, isFlow = true)) },
+                            focusKey = "yours:f:${flow.id}",
+                        )
+                    }
+                    items(yours.staticPlaylists, key = { "p:${it.id}" }) { playlist ->
+                        MediaCard(
+                            title = playlist.name,
+                            subtitle = "${playlist.trackCount} songs",
+                            artwork = "/api/playlists/artwork/${playlist.id}" + (playlist.artworkRevision?.let { "?v=$it" } ?: ""),
+                            placeholder = Icons.Playlists,
+                            onClick = { nav.push(Route.Playlist(playlist.id, playlist.name, isFlow = false)) },
+                            focusKey = "yours:p:${playlist.id}",
+                        )
+                    }
+                }
+            }
+        }
+
+        val recommended = discover.data?.recommendations.orEmpty().filter { it.id != null }
+        if (recommended.isNotEmpty()) {
+            item("recommended") {
+                Shelf("Recommended for you") {
+                    items(recommended, key = { it.id!! }) { artist ->
+                        CatalogArtistCard(
+                            mbid = artist.id!!,
+                            name = artist.name,
+                            image = artist.image ?: artist.imageUrl ?: artistImagePath(artist.id!!),
+                            subtitle = artist.sourceArtist?.let { "Like $it" },
+                            focusKey = "rec:${artist.id}",
+                        )
+                    }
+                }
+            }
+        }
+
+        playlistShelf("browse", "Playlists to explore", browse.data?.forYou)
+
+        val popular = discover.data?.globalTop.orEmpty().filter { it.id != null }
+        if (popular.isNotEmpty()) {
+            item("popular") {
+                Shelf("Popular now") {
+                    items(popular, key = { it.id!! }) { artist ->
+                        CatalogArtistCard(artist.id!!, artist.name, artist.image ?: artist.imageUrl, null, "pop:${artist.id}")
+                    }
+                }
+            }
+        }
+
+        if (played.data?.isEmpty() == true && added.data?.isEmpty() == true) {
+            item("empty") {
+                Text(
+                    "Your Library is empty. Add music in Aurral, or search for an artist to request their albums.",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = AurralColors.Subtle,
+                    modifier = Modifier.padding(horizontal = ScreenPadding),
+                )
+            }
+        }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.albumShelf(key: String, title: String, albums: List<LibAlbum>?) {
+    if (albums.isNullOrEmpty()) return
+    item(key) {
+        Shelf(title) {
+            items(albums, key = { it.id }) { album -> AlbumCard(album, "$key:${album.id}") }
+        }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.playlistShelf(
+    key: String,
+    title: String,
+    playlists: List<com.aurral.tv.core.BrowsePlaylistSummary>?,
+) {
+    if (playlists.isNullOrEmpty()) return
+    item(key) {
+        Shelf(title) {
+            items(playlists, key = { "${it.provider}:${it.id}" }) { playlist ->
+                BrowsePlaylistCard(playlist, "$key:${playlist.provider}:${playlist.id}")
+            }
+        }
+    }
+}
+
+/** Radio from the Library songs played last, as Autoplay seeds it; before any play, a shuffle. */
+fun startYourRadio(actions: com.aurral.tv.ui.Actions) {
+    actions.playLoaded("Couldn't start Your Radio.") { api ->
+        val recent = api.library("tracks", pageSize = 5, sort = "played", direction = "asc", availableOnly = true).tracks
+        if (recent.isEmpty()) shuffledLibrary(api)
+        else api.radio(trackIds = recent.map { it.id }, limit = 50).map { it.toTrack() }
+    }
+}
+
+fun shuffleLibrary(actions: com.aurral.tv.ui.Actions) {
+    actions.playLoaded("Couldn't shuffle your Library.", shuffle = true) { api -> shuffledLibrary(api) }
+}
+
+/** Up to 300 songs from across the Library, read from a few random pages. */
+private suspend fun shuffledLibrary(api: com.aurral.tv.core.AurralApi): List<com.aurral.tv.core.Track> {
+    val first = api.library("tracks", pageSize = 100, availableOnly = true)
+    val pages = (first.total + 99) / 100
+    val others = (2..pages).shuffled().take(2).flatMap { api.library("tracks", page = it, pageSize = 100, availableOnly = true).tracks }
+    return (first.tracks + others).map { it.toTrack() }.filter { it.isPlayable }
+}

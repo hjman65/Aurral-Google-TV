@@ -1,0 +1,521 @@
+package com.aurral.tv.core
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.serializer
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.coroutines.executeAsync
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/** The app contract version this client is built against. */
+const val SUPPORTED_API_VERSION = 2
+
+/** A signed-in server: its origin, and the session token when auth is on. */
+@Serializable
+data class Session(
+    /** Origin plus any reverse-proxy path, without `/api`: `http://192.168.1.20:3001`. */
+    val serverUrl: String,
+    /** Null on a server that doesn't require sign-in. */
+    val token: String? = null,
+    val user: User? = null,
+    /** The server's app-contract features, from its bootstrap. */
+    val features: List<String> = emptyList(),
+    val serverVersion: String? = null,
+) {
+    fun hasFeature(name: String): Boolean = name in features
+}
+
+class ApiException(
+    val status: Int,
+    override val message: String,
+    /** Aurral's short label, such as `reauth_required`. */
+    val code: String? = null,
+) : Exception(message) {
+    val isNetwork: Boolean get() = status == 0
+    val isUnauthorized: Boolean get() = status == 401 && code != "reauth_required"
+}
+
+/**
+ * Adds the session token to requests for the signed-in server's own origin, so
+ * images and audio authenticate without putting the token in a URL. Another
+ * host never gets it; OkHttp also drops the header when a redirect leaves the
+ * origin.
+ */
+class AuthInterceptor(private val session: () -> Session?) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        val current = session()
+        val token = current?.token
+        if (token == null || request.header("Authorization") != null) return chain.proceed(request)
+        val server = current.serverUrl.toHttpUrlOrNull() ?: return chain.proceed(request)
+        val url = request.url
+        if (url.scheme != server.scheme || url.host != server.host || url.port != server.port) {
+            return chain.proceed(request)
+        }
+        return chain.proceed(request.newBuilder().header("Authorization", "Bearer $token").build())
+    }
+}
+
+fun defaultHttpClient(userAgent: String, session: () -> Session?): OkHttpClient =
+    OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            chain.proceed(chain.request().newBuilder().header("User-Agent", userAgent).build())
+        }
+        .addInterceptor(AuthInterceptor(session))
+        .build()
+
+/** The result of finding an Aurral server at an address someone typed. */
+data class ServerProbe(val serverUrl: String, val bootstrap: Bootstrap)
+
+/**
+ * Aurral's JSON API, as one signed-in session sees it. [http] must carry the
+ * session's token, which [defaultHttpClient] adds for the server's origin.
+ */
+class AurralApi(
+    private val http: OkHttpClient,
+    val serverUrl: String,
+) {
+    private val apiRoot: HttpUrl = "${serverUrl.trimEnd('/')}/api/".toHttpUrlOrNull()
+        ?: throw IllegalArgumentException("Not a server address: $serverUrl")
+
+    /** Called when the server says the session is gone, so the app can sign out. */
+    var onUnauthorized: (() -> Unit)? = null
+
+    /**
+     * An absolute URL for a path Aurral gave: absolute already, `/api/…`, or
+     * relative to `/api` as stream paths are. Null for a blank path.
+     */
+    fun resolve(path: String?): String? {
+        if (path.isNullOrBlank()) return null
+        if (path.startsWith("http://") || path.startsWith("https://")) return path
+        val base = serverUrl.trimEnd('/')
+        return if (path.startsWith("/api/")) base + path else "$base/api${if (path.startsWith("/")) "" else "/"}$path"
+    }
+
+    // ------------------------------------------------------------ transport
+
+    private fun url(path: String, params: Map<String, Any?>): HttpUrl {
+        val builder = apiRoot.newBuilder()
+        val (pathPart, query) = path.trimStart('/').split('?', limit = 2).let { it[0] to it.getOrNull(1) }
+        pathPart.split('/').filter { it.isNotEmpty() }.forEach { builder.addEncodedPathSegment(it) }
+        query?.split('&')?.forEach { pair ->
+            val (k, v) = pair.split('=', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+            builder.addEncodedQueryParameter(k, v)
+        }
+        params.forEach { (key, value) -> if (value != null) builder.addQueryParameter(key, value.toString()) }
+        return builder.build()
+    }
+
+    @PublishedApi
+    internal suspend fun call(
+        method: String,
+        path: String,
+        params: Map<String, Any?> = emptyMap(),
+        body: String? = null,
+        timeoutMs: Long? = null,
+    ): String {
+        val requestBody: RequestBody? = when {
+            body != null -> body.toRequestBody(JSON)
+            method == "GET" || method == "DELETE" -> null
+            else -> "{}".toRequestBody(JSON)
+        }
+        val request = Request.Builder()
+            .url(url(path, params))
+            .method(method, requestBody)
+            .header("Accept", "application/json")
+            .build()
+        val client = if (timeoutMs != null) http.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build() else http
+        val text: String
+        val code: Int
+        try {
+            client.newCall(request).executeAsync().use { response ->
+                code = response.code
+                text = response.body.string()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            throw ApiException(0, "Can't reach the server. Check that it's on and the address is right.")
+        }
+        if (code !in 200..299) {
+            val (label, message) = errorOf(text)
+            val error = ApiException(code, message ?: label ?: "The server answered $code", label)
+            if (error.isUnauthorized && !path.startsWith("auth/") && !path.startsWith("/auth/")) {
+                onUnauthorized?.invoke()
+            }
+            throw error
+        }
+        val trimmed = text.trimStart()
+        if (trimmed.isNotEmpty() && !trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+            throw ApiException(code, "The server sent a web page, not Aurral data. A proxy or login page may be in the way.")
+        }
+        return text
+    }
+
+    private fun errorOf(text: String): Pair<String?, String?> = try {
+        val obj = AurralJson.parseToJsonElement(text) as? JsonObject
+        val label = (obj?.get("error") as? JsonPrimitive)?.content
+        val message = (obj?.get("message") as? JsonPrimitive)?.content
+        label to message
+    } catch (_: Exception) {
+        null to null
+    }
+
+    @PublishedApi
+    internal suspend inline fun <reified T> get(path: String, params: Map<String, Any?> = emptyMap()): T =
+        decode(call("GET", path, params))
+
+    @PublishedApi
+    internal suspend inline fun <reified B, reified T> send(method: String, path: String, body: B): T =
+        decode(call(method, path, body = AurralJson.encodeToString(serializer<B>(), body)))
+
+    @PublishedApi
+    internal inline fun <reified T> decode(text: String): T = try {
+        AurralJson.decodeFromString(serializer<T>(), text.ifBlank { "{}" })
+    } catch (e: IllegalArgumentException) {
+        throw ApiException(200, "The server sent data this app doesn't understand.")
+    }
+
+    // ------------------------------------------------------------ auth
+
+    suspend fun bootstrap(): Bootstrap = decode(call("GET", "health/bootstrap", timeoutMs = 10_000))
+
+    suspend fun login(username: String, password: String): LoginResponse =
+        send("POST", "auth/login", buildJsonObject { put("username", username); put("password", password) })
+
+    /** Trade a one-time pairing code, made on a device already signed in, for a session. */
+    suspend fun pair(code: String): LoginResponse =
+        send("POST", "auth/pair", buildJsonObject { put("code", code) })
+
+    suspend fun me(): MeResponse = get("auth/me")
+
+    suspend fun logout() {
+        call("POST", "auth/logout")
+    }
+
+    // ------------------------------------------------------------ library
+
+    suspend fun library(
+        kind: String,
+        page: Int = 1,
+        pageSize: Int = 60,
+        sort: String? = null,
+        direction: String? = null,
+        artistId: String? = null,
+        albumId: String? = null,
+        genre: String? = null,
+        favorite: Boolean = false,
+        availableOnly: Boolean? = null,
+        query: String? = null,
+    ): LibraryPage = get(
+        "library",
+        mapOf(
+            "kind" to kind,
+            "page" to page,
+            "pageSize" to pageSize.coerceIn(1, 100),
+            "source" to "all",
+            "sort" to sort,
+            "direction" to direction,
+            "artistId" to artistId,
+            "albumId" to albumId,
+            "genre" to genre,
+            "favorite" to if (favorite) "true" else null,
+            "availableOnly" to availableOnly,
+            "query" to query,
+            "compact" to "true",
+        ),
+    )
+
+    /** Every track of one Library album, in album order, following the pages. */
+    suspend fun albumTracks(albumId: String): List<LibTrack> {
+        val tracks = mutableListOf<LibTrack>()
+        var page = 1
+        while (true) {
+            val result = library("tracks", page = page, pageSize = 100, albumId = albumId, availableOnly = false)
+            tracks += result.tracks
+            if (!result.hasMore || result.tracks.isEmpty()) return tracks
+            page += 1
+        }
+    }
+
+    suspend fun album(albumId: String): LibAlbum? =
+        library("albums", pageSize = 1, albumId = albumId, availableOnly = false).albums.firstOrNull()
+
+    /** Every album of one Library artist. */
+    suspend fun artistAlbums(artistId: String): Pair<LibArtist?, List<LibAlbum>> {
+        val albums = mutableListOf<LibAlbum>()
+        var artist: LibArtist? = null
+        var page = 1
+        while (true) {
+            val result = library("albums", page = page, pageSize = 100, artistId = artistId, availableOnly = false, sort = "released")
+            artist = artist ?: result.artists.firstOrNull { it.id == artistId }
+            albums += result.albums
+            if (!result.hasMore || result.albums.isEmpty()) return artist to albums
+            page += 1
+        }
+    }
+
+    suspend fun artistLookup(mbid: String): ArtistLookup = get("library/lookup/${urlSegment(mbid)}")
+
+    suspend fun albumLookup(releaseGroupMbids: List<String>): Map<String, AlbumLookup> =
+        if (releaseGroupMbids.isEmpty()) emptyMap()
+        else send(
+            "POST",
+            "library/albums/lookup/batch",
+            buildJsonObject { put("mbids", buildJsonArray { releaseGroupMbids.take(100).forEach { add(JsonPrimitive(it)) } }) },
+        )
+
+    /** Every playable Library track by an artist, album by album. Takes an MBID or a Library id. */
+    suspend fun artistQueue(artistRef: String): List<QueueTrack> =
+        get<QueueTracksResponse>("library/artists/${urlSegment(artistRef)}/queue").tracks
+
+    suspend fun recentArtists(): List<RecentArtist> = get("library/recent")
+
+    suspend fun setFavorite(ids: List<String>, starred: Boolean) {
+        send<JsonObject, JsonObject>(
+            "POST",
+            "library/favorites",
+            buildJsonObject {
+                put("ids", buildJsonArray { ids.forEach { add(JsonPrimitive(it)) } })
+                put("starred", starred)
+            },
+        )
+    }
+
+    suspend fun favoriteIds(): Set<String> =
+        get<FavoritesWire>("library/favorites").let { (it.artistIds + it.albumIds + it.songIds).toSet() }
+
+    /**
+     * The next batch of a station seeded by Library tracks, albums or artists.
+     * Aurral leaves out [exclude] and the seed tracks themselves.
+     */
+    suspend fun radio(
+        trackIds: List<String> = emptyList(),
+        albumIds: List<String> = emptyList(),
+        artists: List<RadioArtist> = emptyList(),
+        exclude: List<String> = emptyList(),
+        limit: Int = 25,
+    ): List<QueueTrack> = send<JsonObject, QueueTracksResponse>(
+        "POST",
+        "library/radio",
+        buildJsonObject {
+            if (trackIds.isNotEmpty()) put("trackIds", buildJsonArray { trackIds.forEach { add(JsonPrimitive(it)) } })
+            if (albumIds.isNotEmpty()) put("albumIds", buildJsonArray { albumIds.forEach { add(JsonPrimitive(it)) } })
+            if (artists.isNotEmpty()) {
+                put("artists", buildJsonArray {
+                    artists.forEach { a ->
+                        add(buildJsonObject {
+                            a.id?.let { put("id", it) }
+                            a.mbid?.let { put("mbid", it) }
+                            a.name?.let { put("name", it) }
+                        })
+                    }
+                })
+            }
+            if (exclude.isNotEmpty()) put("exclude", buildJsonArray { exclude.takeLast(500).forEach { add(JsonPrimitive(it)) } })
+            put("limit", limit.coerceIn(1, 100))
+        },
+    ).tracks
+
+    /** Ask Aurral to fetch an album it doesn't have yet. */
+    suspend fun requestAlbum(albumMbid: String, albumName: String, artistMbid: String, artistName: String): RequestAlbumResponse =
+        send(
+            "POST",
+            "library/albums/request",
+            buildJsonObject {
+                put("albumMbid", albumMbid)
+                put("albumName", albumName)
+                put("artistMbid", artistMbid)
+                put("artistName", artistName)
+            },
+        )
+
+    suspend fun requestTrack(track: Track): TrackRequestResponse = send(
+        "POST",
+        "library/downloads/track",
+        buildJsonObject {
+            put("artistName", track.artist)
+            put("trackName", track.title)
+            track.album?.let { put("albumName", it) }
+            track.artistMbid?.let { put("artistMbid", it) }
+            track.albumMbid?.let { put("albumMbid", it) }
+            track.trackMbid?.let { put("trackMbid", it) }
+            track.durationMs?.let { put("durationMs", it) }
+        },
+    )
+
+    // ------------------------------------------------------------ metadata
+
+    suspend fun artistDetails(mbid: String): ArtistDetails = get("artists/${urlSegment(mbid)}", mapOf("mode" to "core"))
+
+    suspend fun artistPreview(mbid: String, artistName: String?): List<PreviewTrack> =
+        get<PreviewTracksResponse>("artists/${urlSegment(mbid)}/preview", mapOf("artistName" to artistName)).tracks
+
+    suspend fun similarArtists(mbid: String, limit: Int = 16): List<SimilarArtist> =
+        get<SimilarArtistsResponse>("artists/${urlSegment(mbid)}/similar", mapOf("limit" to limit)).artists
+
+    suspend fun releaseGroup(mbid: String): ReleaseGroupDetails = get("artists/release-group/${urlSegment(mbid)}")
+
+    suspend fun releaseGroupTracks(mbid: String): List<ReleaseGroupTrack> = get("artists/release-group/${urlSegment(mbid)}/tracks")
+
+    // ------------------------------------------------------------ discover
+
+    suspend fun discover(): Discovery = get("discover", mapOf("limit" to 40))
+
+    suspend fun madeForYou(): MadeForYou = get("discover/playlists/made-for-you")
+
+    suspend fun browseShelf(featured: Boolean = false): BrowseShelf =
+        get("discover/playlists", mapOf("scope" to if (featured) "featured" else null))
+
+    suspend fun browsePlaylist(provider: String, id: String): BrowsePlaylist =
+        get("discover/playlists/${urlSegment(provider)}/${urlSegment(id)}")
+
+    suspend fun saveBrowsePlaylist(provider: String, id: String): BrowseSaveResponse =
+        decode(call("POST", "discover/playlists/${urlSegment(provider)}/${urlSegment(id)}/library"))
+
+    // ------------------------------------------------------------ playlists
+
+    suspend fun playlists(): PlaylistsStatus = get("playlists/status")
+
+    suspend fun playlistJobs(playlistId: String): List<PlaylistJob> = get("playlists/jobs/${urlSegment(playlistId)}")
+
+    suspend fun runFlow(flowId: String) {
+        call("POST", "playlists/start/${urlSegment(flowId)}")
+    }
+
+    fun flowArtworkPath(playlistId: String, revision: Long?): String =
+        "/api/playlists/artwork/${urlSegment(playlistId)}" + (revision?.let { "?v=$it" } ?: "")
+
+    // ------------------------------------------------------------ search
+
+    suspend fun searchLibrary(query: String, limit: Int = 30): LibrarySearch =
+        get("search/library", mapOf("q" to query, "limit" to limit.coerceIn(1, 30)))
+
+    suspend fun searchCatalog(query: String, limit: Int = 20): CatalogSearch =
+        get("search/unified", mapOf("q" to query, "limit" to limit))
+
+    // ------------------------------------------------------------ player
+
+    suspend fun lyrics(track: Track): Lyrics? {
+        val result = get<LyricsResponse>(
+            "lyrics",
+            mapOf(
+                "artist" to track.artist,
+                "title" to track.title,
+                "album" to track.album,
+                "durationMs" to track.durationMs,
+                "libraryAlbumId" to track.libraryTrackId?.let { track.libraryAlbumId },
+                "libraryTrackId" to track.libraryAlbumId?.let { track.libraryTrackId },
+            ),
+        )
+        return result.lyrics?.takeIf { it.lines.isNotEmpty() }
+    }
+
+    suspend fun playQueue(): PlayQueue? = get<PlayQueueResponse>("play-queue").queue
+
+    /** Saves the queue for other devices. Only Library and playlist stream paths are kept. */
+    suspend fun savePlayQueue(streamPaths: List<String>, current: Int, positionMs: Long, device: String) {
+        call(
+            "PUT",
+            "play-queue",
+            body = buildJsonObject {
+                put("streamPaths", buildJsonArray { streamPaths.take(1000).forEach { add(JsonPrimitive(it)) } })
+                put("current", current.coerceAtLeast(0))
+                put("positionMs", positionMs.coerceAtLeast(0))
+                put("device", device.take(100))
+            }.toString(),
+        )
+    }
+
+    suspend fun recordPlay(track: Track, playedAt: Long, source: String) {
+        call("POST", "play-events", body = playBody(track) {
+            put("durationMs", track.durationMs)
+            put("playedAt", playedAt)
+            put("source", source)
+        }.toString())
+    }
+
+    suspend fun nowPlaying(track: Track, durationMs: Long?) {
+        val streamPath = track.streamPath ?: return
+        call("POST", "play-events/now-playing", timeoutMs = 10_000, body = playBody(track) {
+            put("durationMs", durationMs)
+            put("streamPath", streamPath)
+        }.toString())
+    }
+
+    private fun playBody(track: Track, extra: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) = buildJsonObject {
+        put("trackId", track.libraryTrackId ?: track.key.substringAfter(':'))
+        put("title", track.title)
+        put("artist", track.artist)
+        put("album", track.album)
+        put("artistMbid", track.artistMbid)
+        put("albumMbid", track.albumMbid)
+        put("trackMbid", track.trackMbid)
+        extra()
+    }
+
+    // ------------------------------------------------------------ activity
+
+    suspend fun activity(view: String = "queue", limit: Int = 50): ActivityPage =
+        get("requests/page", mapOf("view" to view, "limit" to limit))
+
+    companion object {
+        private val JSON = "application/json; charset=utf-8".toMediaType()
+
+        /**
+         * Finds Aurral at an address someone typed, trying each likely origin
+         * in turn. Throws an [ApiException] that says what went wrong when no
+         * candidate answers as an Aurral server this app supports.
+         */
+        suspend fun probe(http: OkHttpClient, input: String): ServerProbe {
+            val candidates = ServerAddress.candidates(input)
+            if (candidates.isEmpty()) throw ApiException(0, "Enter your server's address, like 192.168.1.20:3001.")
+            var lastError: ApiException? = null
+            for (candidate in candidates) {
+                val bootstrap = try {
+                    AurralApi(http, candidate).bootstrap()
+                } catch (e: ApiException) {
+                    lastError = e
+                    continue
+                }
+                if (bootstrap.status.isEmpty() && bootstrap.api == null) {
+                    lastError = ApiException(200, "Something answered at $candidate, but it isn't Aurral.")
+                    continue
+                }
+                val version = bootstrap.api?.version ?: 0
+                if (version != SUPPORTED_API_VERSION) {
+                    throw ApiException(
+                        200,
+                        if (version < SUPPORTED_API_VERSION) "This server runs an older Aurral. Update it to 3.0 or newer."
+                        else "This server runs a newer Aurral than this app supports. Update the app.",
+                    )
+                }
+                if (bootstrap.onboardingRequired) {
+                    throw ApiException(200, "Finish setting up Aurral in a web browser first, then connect again.")
+                }
+                return ServerProbe(candidate, bootstrap)
+            }
+            throw lastError ?: ApiException(0, "Can't reach the server.")
+        }
+    }
+}
+
+/** A radio seed artist. Any one field is enough for Aurral to find them. */
+data class RadioArtist(val id: String? = null, val mbid: String? = null, val name: String? = null)
+

@@ -1,0 +1,78 @@
+package com.aurral.tv.ui.components
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import kotlinx.coroutines.delay
+
+/**
+ * Remembers which item of a screen had focus, so Back lands on the card the
+ * listener opened rather than at the top. On a screen's first visit the item
+ * marked primary takes focus instead.
+ */
+class FocusMemory(var key: String?) {
+    internal var settled = false
+    internal var primary: FocusRequester? = null
+
+    companion object {
+        val saver: Saver<FocusMemory, String> = Saver(save = { it.key ?: "" }, restore = { FocusMemory(it.ifEmpty { null }) })
+    }
+}
+
+val LocalFocusMemory = staticCompositionLocalOf<FocusMemory?> { null }
+
+/** Gives a screen its own focus memory, saved with the screen's state. */
+@Composable
+fun FocusScreen(content: @Composable () -> Unit) {
+    val memory = rememberSaveable(saver = FocusMemory.saver) { FocusMemory(null) }
+    // When the remembered item no longer exists, as after a refresh, the
+    // primary item takes focus so the remote always has somewhere to start.
+    LaunchedEffect(memory) {
+        delay(700)
+        // The primary item may arrive with data that is still loading.
+        repeat(30) {
+            if (memory.settled) return@LaunchedEffect
+            val primary = memory.primary
+            if (primary != null && runCatching { primary.requestFocus() }.isSuccess) {
+                memory.settled = true
+                return@LaunchedEffect
+            }
+            delay(300)
+        }
+    }
+    CompositionLocalProvider(LocalFocusMemory provides memory, content = content)
+}
+
+/**
+ * Takes part in its screen's focus memory under [key]. [primary] marks where
+ * focus starts on a first visit.
+ */
+fun Modifier.rememberFocus(key: String, primary: Boolean = false): Modifier = composed {
+    val memory = LocalFocusMemory.current ?: return@composed this
+    val requester = remember { FocusRequester() }
+    if (primary) memory.primary = requester
+    LaunchedEffect(key) {
+        if (memory.settled) return@LaunchedEffect
+        val restore = memory.key == key || (memory.key == null && primary)
+        if (restore) {
+            // Wait a frame so a lazy list has placed the item.
+            delay(32)
+            if (runCatching { requester.requestFocus() }.isSuccess) memory.settled = true
+        }
+    }
+    focusRequester(requester).onFocusChanged {
+        if (it.isFocused) {
+            memory.key = key
+            memory.settled = true
+        }
+    }
+}

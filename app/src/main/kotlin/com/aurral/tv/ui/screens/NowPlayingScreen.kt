@@ -1,0 +1,313 @@
+package com.aurral.tv.ui.screens
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.media3.common.Player
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
+import com.aurral.tv.core.Lyrics
+import com.aurral.tv.core.RadioArtist
+import com.aurral.tv.core.Track
+import com.aurral.tv.core.formatDuration
+import com.aurral.tv.core.lineAt
+import com.aurral.tv.data.query
+import com.aurral.tv.playback.rememberPlaybackPosition
+import com.aurral.tv.ui.AurralColors
+import com.aurral.tv.ui.Icons
+import com.aurral.tv.ui.LocalApp
+import com.aurral.tv.ui.LocalMenu
+import com.aurral.tv.ui.LocalNavigator
+import com.aurral.tv.ui.LocalPlayer
+import com.aurral.tv.ui.components.ActionButton
+import com.aurral.tv.ui.components.Artwork
+import com.aurral.tv.ui.components.EmptyView
+import com.aurral.tv.ui.components.Loading
+import com.aurral.tv.ui.components.MenuItem
+import com.aurral.tv.ui.components.TrackRow
+import com.aurral.tv.ui.rememberActions
+
+private enum class Panel { None, Lyrics, Queue }
+
+private data class LyricsResult(val lyrics: Lyrics?)
+
+@Composable
+fun NowPlayingScreen() {
+    val player = LocalPlayer.current
+    val nav = LocalNavigator.current
+    val track = player.current
+    if (track == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                EmptyView("Nothing is playing", "Pick an album, a playlist or Your Radio to start.")
+                Spacer(Modifier.height(16.dp))
+                ActionButton("Back", null, { nav.pop() }, focusKey = "np:back", primary = true)
+            }
+        }
+        return
+    }
+    var panel by rememberSaveable { mutableStateOf(Panel.None) }
+
+    Box(Modifier.fillMaxSize().background(AurralColors.Background)) {
+        // The cover, faded far back, tints the whole screen.
+        Artwork(track.artworkUrl, Modifier.fillMaxSize().alpha(0.18f), sizeHint = 256.dp, placeholder = Icons.Note, shape = RoundedCornerShape(0.dp))
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(listOf(AurralColors.Background.copy(alpha = 0.55f), AurralColors.Background.copy(alpha = 0.92f))),
+            ),
+        )
+        Row(Modifier.fillMaxSize().padding(horizontal = 64.dp, vertical = 48.dp)) {
+            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
+                Player(track, panel, onPanel = { panel = if (panel == it) Panel.None else it })
+            }
+            if (panel != Panel.None) {
+                Spacer(Modifier.width(40.dp))
+                Box(Modifier.width(460.dp).fillMaxHeight()) {
+                    when (panel) {
+                        Panel.Lyrics -> LyricsPanel(track)
+                        Panel.Queue -> QueuePanel()
+                        Panel.None -> Unit
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Player(track: Track, panel: Panel, onPanel: (Panel) -> Unit) {
+    val player = LocalPlayer.current
+    val actions = rememberActions()
+    val favorites = LocalApp.current.favorites
+    val compact = panel != Panel.None
+    val art = if (compact) 260.dp else 340.dp
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Artwork(track.artworkUrl, Modifier.size(art), sizeHint = art, placeholder = Icons.Note, shape = RoundedCornerShape(16.dp))
+        Spacer(Modifier.width(40.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                when {
+                    player.isBuffering -> "LOADING"
+                    track.isPreview -> "PREVIEW"
+                    player.isPlaying -> "NOW PLAYING"
+                    else -> "PAUSED"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = AurralColors.Brand,
+            )
+            Text(
+                track.title,
+                style = if (compact) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displaySmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(track.artist, style = MaterialTheme.typography.titleLarge, color = AurralColors.Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!track.album.isNullOrBlank()) {
+                Text(track.album!!, style = MaterialTheme.typography.titleSmall, color = AurralColors.Tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            player.error?.let { message ->
+                Text(message, style = MaterialTheme.typography.bodySmall, color = AurralColors.Error, modifier = Modifier.padding(top = 8.dp))
+            }
+        }
+    }
+    Spacer(Modifier.height(36.dp))
+    SeekBar()
+    Spacer(Modifier.height(28.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        ActionButton(null, Icons.Previous, { player.previous() }, focusKey = "np:prev")
+        ActionButton(
+            if (player.isPlaying) "Pause" else "Play",
+            if (player.isPlaying) Icons.Pause else Icons.Play,
+            { player.clearError(); player.toggle() },
+            emphasized = true,
+            focusKey = "np:toggle",
+            primary = true,
+        )
+        ActionButton(null, Icons.Next, { player.next() }, focusKey = "np:next")
+        Spacer(Modifier.width(12.dp))
+        ActionButton(null, Icons.Shuffle, {
+            player.shuffleUpNext()
+            actions.toast("Shuffled what's up next")
+        }, focusKey = "np:shuffle")
+        ActionButton(
+            null,
+            if (player.repeatMode == Player.REPEAT_MODE_ONE) Icons.RepeatOne else Icons.Repeat,
+            { player.cycleRepeat() },
+            focusKey = "np:repeat",
+            tint = if (player.repeatMode != Player.REPEAT_MODE_OFF) AurralColors.Brand else null,
+        )
+        val favoriteId = track.favoriteId
+        if (favoriteId != null) {
+            val starred = favoriteId in favorites
+            ActionButton(
+                null,
+                if (starred) Icons.Favorite else Icons.FavoriteBorder,
+                { actions.toggleFavorite(favoriteId, track.title) },
+                focusKey = "np:favorite",
+                tint = if (starred) AurralColors.Brand else null,
+            )
+        }
+        ActionButton(null, Icons.Lyrics, { onPanel(Panel.Lyrics) }, focusKey = "np:lyrics", tint = if (panel == Panel.Lyrics) AurralColors.Brand else null)
+        ActionButton(null, Icons.Queue, { onPanel(Panel.Queue) }, focusKey = "np:queue", tint = if (panel == Panel.Queue) AurralColors.Brand else null)
+        ActionButton(null, Icons.Radio, {
+            val trackId = track.libraryTrackId
+            when {
+                trackId != null -> actions.radio(track.title, trackIds = listOf(trackId))
+                track.libraryArtistId != null || track.artistMbid != null ->
+                    actions.radio(track.artist, artists = listOf(RadioArtist(track.libraryArtistId, track.artistMbid, track.artist)))
+                else -> actions.toast("Radio needs a song from your Library.")
+            }
+        }, focusKey = "np:radio")
+        ActionButton(null, Icons.Album, { actions.trackMenu(track) }, focusKey = "np:more")
+    }
+}
+
+/** The progress bar. Focus it, then Left and Right skip ten seconds and OK pauses. */
+@Composable
+private fun SeekBar() {
+    val player = LocalPlayer.current
+    val position = rememberPlaybackPosition(player)
+    val duration = player.durationMs.takeIf { it > 0 } ?: player.current?.durationMs ?: 0L
+    val interaction = androidx.compose.runtime.remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val fill by animateColorAsState(if (focused) AurralColors.BrandStrong else AurralColors.Brand, label = "seek")
+    val fraction = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+
+    Column(Modifier.fillMaxWidth()) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(if (focused) 14.dp else 8.dp)
+                .border(if (focused) 2.dp else 0.dp, if (focused) AurralColors.Brand else Color.Transparent, RoundedCornerShape(50))
+                .background(AurralColors.SurfaceHigh, RoundedCornerShape(50))
+                .onKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                    when (event.key) {
+                        Key.DirectionLeft -> { player.seekBy(-10_000); true }
+                        Key.DirectionRight -> { player.seekBy(10_000); true }
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { player.toggle(); true }
+                        else -> false
+                    }
+                }
+                .focusable(interactionSource = interaction),
+        ) {
+            Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(fill, RoundedCornerShape(50)))
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            Text(formatDuration(position), style = MaterialTheme.typography.bodySmall, color = AurralColors.Subtle)
+            Spacer(Modifier.weight(1f))
+            if (focused) {
+                Text("◀ ▶ skip 10 seconds", style = MaterialTheme.typography.bodySmall, color = AurralColors.Tertiary)
+                Spacer(Modifier.weight(1f))
+            }
+            Text(if (duration > 0) formatDuration(duration) else "--:--", style = MaterialTheme.typography.bodySmall, color = AurralColors.Subtle)
+        }
+    }
+}
+
+@Composable
+private fun LyricsPanel(track: Track) {
+    val player = LocalPlayer.current
+    val lyrics = query("lyrics/${track.key}", staleMs = 60 * 60_000) { api -> LyricsResult(api.lyrics(track)) }
+    val data = lyrics.data
+    when {
+        data == null && lyrics.error != null -> EmptyView("Couldn't load lyrics")
+        data == null -> Loading()
+        data.lyrics == null -> EmptyView("No lyrics for this song")
+        else -> {
+            val lines = data.lyrics.lines
+            val position = rememberPlaybackPosition(player)
+            val current = data.lyrics.lineAt(position)
+            val state = rememberLazyListState()
+            LaunchedEffect(current) {
+                if (current >= 0) state.animateScrollToItem((current - 3).coerceAtLeast(0))
+            }
+            LazyColumn(state = state, contentPadding = PaddingValues(vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                itemsIndexed(lines) { index, line ->
+                    Text(
+                        line.value.ifBlank { "♪" },
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = if (index == current) FontWeight.Bold else FontWeight.Normal,
+                        color = when {
+                            !data.lyrics.synced -> AurralColors.Text
+                            index == current -> AurralColors.Text
+                            index < current -> AurralColors.Tertiary
+                            else -> AurralColors.Subtle
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QueuePanel() {
+    val player = LocalPlayer.current
+    val menu = LocalMenu.current
+    val queue = player.queue
+    val state = rememberLazyListState(initialFirstVisibleItemIndex = (player.index - 1).coerceAtLeast(0))
+    Column {
+        Text("Queue", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 14.dp, bottom = 8.dp))
+        LazyColumn(state = state, contentPadding = PaddingValues(bottom = 24.dp)) {
+            itemsIndexed(queue, key = { index, track -> "$index:${track.key}" }) { index, track ->
+                TrackRow(
+                    track,
+                    onClick = { player.skipTo(index) },
+                    onLongClick = {
+                        if (index != player.index) {
+                            menu.show(track.title, listOf(
+                                MenuItem("Play now", Icons.Play) { player.skipTo(index) },
+                                MenuItem("Remove from queue", Icons.Close) { player.removeAt(index) },
+                            ))
+                        }
+                    },
+                    modifier = if (index < player.index) Modifier.alpha(0.5f) else Modifier,
+                    focusKey = "np:q:$index",
+                    status = if (index == player.index) "Playing" else null,
+                )
+            }
+        }
+    }
+}
