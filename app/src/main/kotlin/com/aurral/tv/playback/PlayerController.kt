@@ -47,6 +47,12 @@ class PlayerController(private val context: Context) : Player.Listener {
         private set
     var repeatMode by mutableIntStateOf(Player.REPEAT_MODE_OFF)
         private set
+    /** Whether what is up next is shuffled. Turning it off puts it back in order. */
+    var shuffled by mutableStateOf(false)
+        private set
+
+    // The queue's order before it was shuffled, as media ids, to put it back.
+    private var unshuffledOrder: Map<String, Int> = emptyMap()
     var durationMs by mutableLongStateOf(0L)
         private set
     var error by mutableStateOf<String?>(null)
@@ -124,6 +130,9 @@ class PlayerController(private val context: Context) : Player.Listener {
         val startIndex = if (shuffle) 0 else first?.let { ordered.indexOf(it) }?.coerceAtLeast(0) ?: 0
         error = null
         c.shuffleModeEnabled = false
+        shuffled = shuffle
+        // A shuffled start can be put back in the order it was given in.
+        unshuffledOrder = if (shuffle) orderOf(playable.map { it.key }) else emptyMap()
         c.setMediaItems(items(ordered), startIndex, startPositionMs)
         c.prepare()
         c.play()
@@ -173,13 +182,30 @@ class PlayerController(private val context: Context) : Player.Listener {
 
     fun position(): Long = controller?.currentPosition ?: 0L
 
-    /** Shuffles the songs after the current one. */
-    fun shuffleUpNext() {
+    /**
+     * Turns shuffle on or off. On shuffles the songs after the current one, in
+     * the queue itself so the queue shows what plays next. Off puts the songs
+     * still to come back in the order they had; songs added since go last.
+     */
+    fun toggleShuffle() {
         val c = controller ?: return
         val from = c.currentMediaItemIndex + 1
-        if (c.mediaItemCount - from < 2) return
-        val upcoming = (from until c.mediaItemCount).map { c.getMediaItemAt(it) }.shuffled()
-        c.replaceMediaItems(from, c.mediaItemCount, upcoming)
+        val upcoming = (from until c.mediaItemCount).map { c.getMediaItemAt(it) }
+        if (!shuffled) {
+            unshuffledOrder = orderOf((0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId })
+            if (upcoming.size >= 2) c.replaceMediaItems(from, c.mediaItemCount, upcoming.shuffled())
+            shuffled = true
+        } else {
+            val restored = upcoming.sortedBy { unshuffledOrder[it.mediaId] ?: Int.MAX_VALUE }
+            if (upcoming.size >= 2) c.replaceMediaItems(from, c.mediaItemCount, restored)
+            shuffled = false
+        }
+    }
+
+    private fun orderOf(ids: List<String>): Map<String, Int> {
+        val order = HashMap<String, Int>()
+        ids.forEachIndexed { index, id -> order.putIfAbsent(id, index) }
+        return order
     }
 
     fun cycleRepeat() {
@@ -201,6 +227,8 @@ class PlayerController(private val context: Context) : Player.Listener {
             stop()
             clearMediaItems()
         }
+        shuffled = false
+        unshuffledOrder = emptyMap()
     }
 }
 

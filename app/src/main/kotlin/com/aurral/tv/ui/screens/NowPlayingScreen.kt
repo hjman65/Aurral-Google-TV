@@ -1,5 +1,10 @@
 package com.aurral.tv.ui.screens
 
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -91,6 +96,18 @@ fun NowPlayingScreen() {
         return
     }
     var panel by rememberSaveable { mutableStateOf(Panel.None) }
+    // Focus goes back to the button that opened a panel when it closes.
+    val lyricsFocus = remember { FocusRequester() }
+    val queueFocus = remember { FocusRequester() }
+    var returnTo by remember { mutableStateOf<Panel?>(null) }
+    val close = { returnTo = panel; panel = Panel.None }
+    LaunchedEffect(returnTo) {
+        val target = returnTo ?: return@LaunchedEffect
+        delay(32)
+        runCatching { (if (target == Panel.Lyrics) lyricsFocus else queueFocus).requestFocus() }
+        returnTo = null
+    }
+    BackHandler(enabled = panel != Panel.None) { close() }
 
     Box(Modifier.fillMaxSize().background(AurralColors.Background)) {
         // The cover, faded far back, tints the whole screen.
@@ -102,11 +119,11 @@ fun NowPlayingScreen() {
         )
         Row(Modifier.fillMaxSize().padding(horizontal = 64.dp, vertical = 40.dp)) {
             Box(Modifier.weight(1f).fillMaxHeight()) {
-                Player(track, panel, onPanel = { panel = if (panel == it) Panel.None else it })
+                Player(track, panel, lyricsFocus, queueFocus, onPanel = { panel = it })
             }
             if (panel != Panel.None) {
                 Spacer(Modifier.width(32.dp))
-                Box(Modifier.width(440.dp).fillMaxHeight()) {
+                PanelFrame(if (panel == Panel.Lyrics) "Lyrics" else "Queue", onClose = close, modifier = Modifier.width(440.dp).fillMaxHeight()) {
                     when (panel) {
                         Panel.Lyrics -> LyricsPanel(track)
                         Panel.Queue -> QueuePanel()
@@ -122,11 +139,12 @@ fun NowPlayingScreen() {
  * The cover, title, seek bar and buttons. The cover is laid out last and
  * takes only the height the rest leaves, so nothing is ever pushed off the
  * screen. With lyrics or the queue open the column is narrow: the title goes
- * under the cover and the buttons take two rows.
+ * under the cover and only play/pause, previous and next stay; the panel
+ * has its own close button.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Player(track: Track, panel: Panel, onPanel: (Panel) -> Unit) {
+private fun Player(track: Track, panel: Panel, lyricsFocus: FocusRequester, queueFocus: FocusRequester, onPanel: (Panel) -> Unit) {
     val player = LocalPlayer.current
     val actions = rememberActions()
     val favorites = LocalApp.current.favorites
@@ -172,19 +190,23 @@ private fun Player(track: Track, panel: Panel, onPanel: (Panel) -> Unit) {
             )
             ActionButton(null, Icons.Next, { player.next() }, focusKey = "np:next")
         }
-        // Smaller when they get a row of their own under the transport.
         val extras: @Composable () -> Unit = {
-            ActionButton(null, Icons.Shuffle, {
-                player.shuffleUpNext()
-                actions.toast("Shuffled what's up next")
-            }, focusKey = "np:shuffle", compact = compact)
+            ActionButton(
+                null,
+                Icons.Shuffle,
+                {
+                    player.toggleShuffle()
+                    actions.toast(if (player.shuffled) "Shuffle on" else "Shuffle off")
+                },
+                focusKey = "np:shuffle",
+                tint = if (player.shuffled) AurralColors.Brand else null,
+            )
             ActionButton(
                 null,
                 if (player.repeatMode == Player.REPEAT_MODE_ONE) Icons.RepeatOne else Icons.Repeat,
                 { player.cycleRepeat() },
                 focusKey = "np:repeat",
                 tint = if (player.repeatMode != Player.REPEAT_MODE_OFF) AurralColors.Brand else null,
-                compact = compact,
             )
             val favoriteId = track.favoriteId
             if (favoriteId != null) {
@@ -195,11 +217,10 @@ private fun Player(track: Track, panel: Panel, onPanel: (Panel) -> Unit) {
                     { actions.toggleFavorite(favoriteId, track.title) },
                     focusKey = "np:favorite",
                     tint = if (starred) AurralColors.Brand else null,
-                    compact = compact,
                 )
             }
-            ActionButton(null, Icons.Lyrics, { onPanel(Panel.Lyrics) }, focusKey = "np:lyrics", tint = if (panel == Panel.Lyrics) AurralColors.Brand else null, compact = compact)
-            ActionButton(null, Icons.Queue, { onPanel(Panel.Queue) }, focusKey = "np:queue", tint = if (panel == Panel.Queue) AurralColors.Brand else null, compact = compact)
+            ActionButton(null, Icons.Lyrics, { onPanel(Panel.Lyrics) }, Modifier.focusRequester(lyricsFocus), focusKey = "np:lyrics")
+            ActionButton(null, Icons.Queue, { onPanel(Panel.Queue) }, Modifier.focusRequester(queueFocus), focusKey = "np:queue")
             ActionButton(null, Icons.Radio, {
                 val trackId = track.libraryTrackId
                 when {
@@ -208,15 +229,13 @@ private fun Player(track: Track, panel: Panel, onPanel: (Panel) -> Unit) {
                         actions.radio(track.artist, artists = listOf(RadioArtist(track.libraryArtistId, track.artistMbid, track.artist)))
                     else -> actions.toast("Radio needs a song from your Library.")
                 }
-            }, focusKey = "np:radio", compact = compact)
-            ActionButton(null, Icons.Album, { actions.trackMenu(track) }, focusKey = "np:more", compact = compact)
+            }, focusKey = "np:radio")
+            ActionButton(null, Icons.Album, { actions.trackMenu(track) }, focusKey = "np:more")
         }
 
         // FlowRow wraps rather than cutting a button off if a row is too wide.
         if (compact) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { transport() }
-            Spacer(Modifier.height(12.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { extras() }
         } else {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -363,7 +382,6 @@ private fun QueuePanel() {
     val queue = player.queue
     val state = rememberLazyListState(initialFirstVisibleItemIndex = (player.index - 1).coerceAtLeast(0))
     Column {
-        Text("Queue", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 14.dp, bottom = 8.dp))
         LazyColumn(state = state, contentPadding = PaddingValues(bottom = 24.dp)) {
             itemsIndexed(queue, key = { index, track -> "$index:${track.key}" }) { index, track ->
                 TrackRow(
@@ -383,5 +401,22 @@ private fun QueuePanel() {
                 )
             }
         }
+    }
+}
+
+/** Lyrics or the queue, under its name and a button that closes it. Opening it moves focus to that button. */
+@Composable
+private fun PanelFrame(title: String, onClose: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val closeFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(32)
+        runCatching { closeFocus.requestFocus() }
+    }
+    Column(modifier) {
+        Row(Modifier.fillMaxWidth().padding(start = 14.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            ActionButton(null, Icons.Close, onClose, Modifier.focusRequester(closeFocus), compact = true)
+        }
+        Box(Modifier.weight(1f)) { content() }
     }
 }
