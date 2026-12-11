@@ -2,6 +2,9 @@
 
 package com.aurral.tv.ui.screens
 
+import com.aurral.tv.data.LibraryFilter
+import com.aurral.tv.data.AppStore
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,7 +29,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -99,19 +101,35 @@ private data class ListFilter(val favorites: Boolean, val status: Status, val so
 private val tabs = listOf("Albums", "Artists", "Songs", "Genres", "Favorites")
 
 /** The filter and sort picked on one tab, kept while the app runs. */
-private class FilterState(val noun: String, val sortChoices: List<Sort>) {
-    var favorites by mutableStateOf(false)
-    var status by mutableIntStateOf(0)
-    var sort by mutableIntStateOf(0)
+private class FilterState(val noun: String, val sortChoices: List<Sort>, private val store: AppStore) {
+    private val saved = store.libraryFilter(noun)
+    var favorites by mutableStateOf(saved.favorites)
+        private set
+    var status by mutableIntStateOf(statuses.indexOfFirst { it.value == saved.status }.coerceAtLeast(0))
+        private set
+    var sort by mutableIntStateOf(
+        sortChoices.indexOfFirst { it.sort == saved.sort && it.direction == saved.direction }.coerceAtLeast(0),
+    )
+        private set
     val filter get() = ListFilter(favorites, statuses[status], sortChoices[sort])
+
+    fun update(favorites: Boolean = this.favorites, status: Int = this.status, sort: Int = this.sort) {
+        this.favorites = favorites
+        this.status = status
+        this.sort = sort
+        val chosen = sortChoices[sort]
+        store.saveLibraryFilter(noun, LibraryFilter(favorites, statuses[status].value, chosen.sort, chosen.direction))
+    }
 }
 
 @Composable
 fun LibraryScreen() {
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    val albums = rememberSaveable(saver = filterSaver("albums", sorts)) { FilterState("albums", sorts) }
-    val artists = rememberSaveable(saver = filterSaver("artists", artistSorts)) { FilterState("artists", artistSorts) }
-    val songs = rememberSaveable(saver = filterSaver("songs", sorts)) { FilterState("songs", sorts) }
+    // Each tab's filter and order are kept between launches.
+    val store = LocalApp.current.store
+    val albums = remember { FilterState("albums", sorts, store) }
+    val artists = remember { FilterState("artists", artistSorts, store) }
+    val songs = remember { FilterState("songs", sorts, store) }
 
     Column(Modifier.fillMaxSize().padding(top = 28.dp)) {
         Row(Modifier.padding(horizontal = ScreenPadding), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -147,17 +165,6 @@ fun LibraryScreen() {
     }
 }
 
-private fun filterSaver(noun: String, sortChoices: List<Sort>) = listSaver<FilterState, Int>(
-    save = { listOf(if (it.favorites) 1 else 0, it.status, it.sort) },
-    restore = { saved ->
-        FilterState(noun, sortChoices).apply {
-            favorites = saved[0] == 1
-            status = saved[1].coerceIn(statuses.indices)
-            sort = saved[2].coerceIn(sortChoices.indices)
-        }
-    },
-)
-
 /** Three small buttons: all or favorites, a status, and the order. Each opens a menu. */
 @Composable
 private fun FilterBar(state: FilterState, modifier: Modifier = Modifier) {
@@ -169,8 +176,8 @@ private fun FilterBar(state: FilterState, modifier: Modifier = Modifier) {
             if (state.favorites) Icons.Favorite else Icons.Library,
             onClick = {
                 menu.show("Show", listOf(
-                    MenuItem(all, if (!state.favorites) Icons.Check else null) { state.favorites = false },
-                    MenuItem("Favorites", if (state.favorites) Icons.Check else null) { state.favorites = true },
+                    MenuItem(all, if (!state.favorites) Icons.Check else null) { state.update(favorites = false) },
+                    MenuItem("Favorites", if (state.favorites) Icons.Check else null) { state.update(favorites = true) },
                 ))
             },
             focusKey = "filter:${state.noun}:show",
@@ -181,7 +188,7 @@ private fun FilterBar(state: FilterState, modifier: Modifier = Modifier) {
             Icons.Filter,
             onClick = {
                 menu.show("Status", statuses.mapIndexed { index, status ->
-                    MenuItem(status.label, if (index == state.status) Icons.Check else null) { state.status = index }
+                    MenuItem(status.label, if (index == state.status) Icons.Check else null) { state.update(status = index) }
                 })
             },
             focusKey = "filter:${state.noun}:status",
@@ -192,7 +199,7 @@ private fun FilterBar(state: FilterState, modifier: Modifier = Modifier) {
             Icons.Sort,
             onClick = {
                 menu.show("Sort ${state.noun} by", state.sortChoices.mapIndexed { index, sort ->
-                    MenuItem(sort.label, if (index == state.sort) Icons.Check else null) { state.sort = index }
+                    MenuItem(sort.label, if (index == state.sort) Icons.Check else null) { state.update(sort = index) }
                 })
             },
             focusKey = "filter:${state.noun}:sort",

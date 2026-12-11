@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 
 /** Settings that belong to this TV rather than to the Aurral account. */
 @Serializable
@@ -24,6 +26,16 @@ data class PlaybackSettings(
     val keepScreenOnWithLyrics: Boolean = true,
 )
 
+/** A Library tab's filter and order, kept between launches. */
+@Serializable
+data class LibraryFilter(
+    val favorites: Boolean = false,
+    /** monitored, unmonitored or missing; null for any. */
+    val status: String? = null,
+    val sort: String = "name",
+    val direction: String = "asc",
+)
+
 /**
  * What the app keeps between launches: the session (in the app's private
  * storage, which other apps can't read and backups leave out) and the TV's
@@ -36,6 +48,18 @@ class AppStore(private val prefs: SharedPreferences) {
 
     private val _settings = MutableStateFlow(readSettings())
     val settings: StateFlow<PlaybackSettings> = _settings.asStateFlow()
+
+    private var libraryFilters: Map<String, LibraryFilter> = prefs.getString(KEY_LIBRARY_FILTERS, null)?.let {
+        runCatching { AurralJson.decodeFromString<Map<String, LibraryFilter>>(it) }.getOrNull()
+    } ?: emptyMap()
+
+    /** The filter last picked on a Library [tab] (albums, artists or songs). */
+    fun libraryFilter(tab: String): LibraryFilter = libraryFilters[tab] ?: LibraryFilter()
+
+    fun saveLibraryFilter(tab: String, filter: LibraryFilter) {
+        libraryFilters = libraryFilters + (tab to filter)
+        prefs.edit().putString(KEY_LIBRARY_FILTERS, AurralJson.encodeToString(libraryFilters)).apply()
+    }
 
     /** The last server address typed, offered again after signing out. */
     var lastAddress: String
@@ -73,5 +97,6 @@ class AppStore(private val prefs: SharedPreferences) {
         const val KEY_SETTINGS = "settings"
         const val KEY_AUTOPLAY = "autoplay"
         const val KEY_ADDRESS = "lastAddress"
+        const val KEY_LIBRARY_FILTERS = "libraryFilters"
     }
 }

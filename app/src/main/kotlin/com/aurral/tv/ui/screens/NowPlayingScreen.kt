@@ -247,7 +247,8 @@ private fun Player(track: Track, panel: Panel, lyricsFocus: FocusRequester, queu
             ) { transport() }
         } else {
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
