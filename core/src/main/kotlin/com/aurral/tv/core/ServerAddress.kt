@@ -2,8 +2,10 @@ package com.aurral.tv.core
 
 /**
  * Turns what someone typed with a remote into server origins to try, best
- * guess first. "192.168.1.20:3001" becomes http://192.168.1.20:3001, and
- * "music.example.com" tries https before http. A trailing `/api` and slashes
+ * guess first. "192.168.1.20:3001" tries http, then https. "music.example.com"
+ * is tried over https only: falling back to http there would send the
+ * password unencrypted to whatever answers, so plain http to a public host
+ * needs "http://" typed out. A trailing `/api` and slashes
  * are dropped; any other path stays, for a server behind a reverse proxy
  * under a sub-path.
  */
@@ -22,12 +24,7 @@ object ServerAddress {
         val cleaned = clean(trimmed)
         val authority = cleaned.substringBefore('/')
         val host = hostOf(authority)
-        val local = isLocal(host) || authority.length > host.length + 2 && authority.endsWith(":3001")
-        return if (local) {
-            listOf("http://$cleaned", "https://$cleaned")
-        } else {
-            listOf("https://$cleaned", "http://$cleaned")
-        }
+        return if (isLocal(host)) listOf("http://$cleaned", "https://$cleaned") else listOf("https://$cleaned")
     }
 
     private fun clean(value: String): String {

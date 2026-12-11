@@ -15,11 +15,11 @@ class ServerAddressTest {
         )
     }
 
-    @Test fun `public host tries https first`() {
-        assertEquals(
-            listOf("https://music.example.com", "http://music.example.com"),
-            ServerAddress.candidates("music.example.com"),
-        )
+    @Test fun `public host is tried over https only`() {
+        assertEquals(listOf("https://music.example.com"), ServerAddress.candidates("music.example.com"))
+        assertEquals(listOf("https://music.example.com:3001"), ServerAddress.candidates("music.example.com:3001"))
+        // Plain http to a public host only when typed out.
+        assertEquals(listOf("http://music.example.com"), ServerAddress.candidates("http://music.example.com"))
     }
 
     @Test fun `scheme is kept and api suffix dropped`() {

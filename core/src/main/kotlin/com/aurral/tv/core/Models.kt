@@ -19,9 +19,7 @@ data class ApiContract(
 
 @Serializable
 data class Permissions(
-    val addArtist: Boolean = false,
     val addAlbum: Boolean = false,
-    val changeMonitoring: Boolean = false,
     val accessSettings: Boolean = false,
     val accessPlaylists: Boolean = false,
 )
@@ -45,7 +43,6 @@ data class Bootstrap(
     val appVersion: String? = null,
     val authRequired: Boolean = true,
     val onboardingRequired: Boolean = false,
-    val oidcEnabled: Boolean = false,
     val oidcOnly: Boolean = false,
     val api: ApiContract? = null,
     /** Present when the request carried a live session, or LAN auto-login applies. */
@@ -95,10 +92,8 @@ data class LibAlbum(
     val albumArtist: String? = null,
     val releaseDate: String? = null,
     val trackCount: Int = 0,
-    val availableTrackCount: Int = 0,
     val available: Boolean = true,
     val monitored: Boolean = false,
-    val managed: Boolean = false,
     val userFavorite: Boolean = false,
     val coverUrl: String? = null,
 ) {
@@ -217,7 +212,6 @@ data class AlbumLookup(
     val status: String = "",
     val monitored: Boolean = false,
     val trackCount: Int = 0,
-    val trackFileCount: Int = 0,
 )
 
 @Serializable
@@ -338,8 +332,6 @@ data class DiscoverArtist(
 data class Discovery(
     val recommendations: List<DiscoverArtist> = emptyList(),
     val globalTop: List<DiscoverArtist> = emptyList(),
-    val topGenres: List<String> = emptyList(),
-    val configured: Boolean = false,
 )
 
 @Serializable
@@ -424,9 +416,7 @@ data class Flow(
     val name: String = "",
     val enabled: Boolean = false,
     val size: Int = 0,
-    val autoDownload: Boolean = true,
     val recordHistory: Boolean = true,
-    val nextRunAt: Long? = null,
     val artworkRevision: Long? = null,
 )
 
@@ -446,7 +436,6 @@ data class PlaylistsStatus(
     val flows: List<Flow> = emptyList(),
     val staticPlaylists: List<StaticPlaylist> = emptyList(),
     val flowStats: Map<String, PlaylistStats> = emptyMap(),
-    val staticPlaylistStats: Map<String, PlaylistStats> = emptyMap(),
 )
 
 /** One track of a flow or playlist, from `GET /api/playlists/jobs/:playlistId`. */
@@ -633,7 +622,6 @@ data class ScrobbleConnection(
     val connected: Boolean = false,
     /** The account name on that service, or the Koito host. */
     val displayName: String? = null,
-    val connectedAt: Long? = null,
 )
 
 @Serializable

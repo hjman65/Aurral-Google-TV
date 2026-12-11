@@ -213,3 +213,9 @@ fun CatalogTrack.toTrack(): Track = Track(
     trackMbid = id,
     reportPlays = false,
 )
+
+/** The page's songs as tracks, each with its album (and so its artwork) from the same page. */
+fun LibraryPage.toTracks(): List<Track> {
+    val byId = albums.associateBy { it.id }
+    return tracks.map { it.toTrack(byId[it.albums.firstOrNull()?.albumId]) }
+}

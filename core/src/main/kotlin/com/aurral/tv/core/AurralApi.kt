@@ -49,7 +49,6 @@ class ApiException(
     /** Aurral's short label, such as `reauth_required`. */
     val code: String? = null,
 ) : Exception(message) {
-    val isNetwork: Boolean get() = status == 0
     val isUnauthorized: Boolean get() = status == 401 && code != "reauth_required"
 }
 
@@ -610,7 +609,12 @@ class AurralApi(
                 }
                 return ServerProbe(candidate, bootstrap)
             }
-            throw lastError ?: ApiException(0, "Can't reach the server.")
+            val failure = lastError ?: ApiException(0, "Can't reach the server.")
+            // A public address is tried over https only; say how to choose http.
+            if (failure.status == 0 && candidates.none { it.startsWith("http://") }) {
+                throw ApiException(0, failure.message + " If it serves only plain http, type http:// before the address.")
+            }
+            throw failure
         }
     }
 }

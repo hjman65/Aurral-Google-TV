@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -380,44 +379,44 @@ private fun LyricsPanel(track: Track, following: Boolean, onBrowse: () -> Unit, 
                     // small button to its right: Right, then OK, follows the song again.
                     var here by remember { mutableStateOf(false) }
                     Row(Modifier.fillMaxWidth().onFocusChanged { here = it.hasFocus }, verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        onClick = {
-                            if (start != null) {
-                                player.seekTo(start)
-                                onSync()
-                            }
-                        },
-                        modifier = Modifier.weight(1f).onFocusChanged { if (it.isFocused) onBrowse() },
-                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
-                        colors = ClickableSurfaceDefaults.colors(
-                            containerColor = androidx.compose.ui.graphics.Color.Transparent,
-                            focusedContainerColor = AurralColors.SurfaceHigh,
-                        ),
-                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-                    ) {
-                        Text(
-                            line.value.ifBlank { "♪" },
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = if (index == current) FontWeight.Bold else FontWeight.Normal,
-                            color = when {
-                                !synced -> AurralColors.Text
-                                index == current -> AurralColors.Text
-                                index < current -> AurralColors.Tertiary
-                                else -> AurralColors.Subtle
+                        Surface(
+                            onClick = {
+                                if (start != null) {
+                                    player.seekTo(start)
+                                    onSync()
+                                }
                             },
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
-                    }
-                    // The space is kept on every line so text doesn't rewrap when it shows.
-                    Box(Modifier.padding(start = 6.dp).width(44.dp), contentAlignment = Alignment.Center) {
-                        if (here && synced && !following) {
-                            ActionButton(null, Icons.Refresh, {
-                                // Focus goes to the X, as this button goes away.
-                                runCatching { closeFocus.requestFocus() }
-                                onSync()
-                            }, compact = true)
+                            modifier = Modifier.weight(1f).onFocusChanged { if (it.isFocused) onBrowse() },
+                            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                            colors = ClickableSurfaceDefaults.colors(
+                                containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                                focusedContainerColor = AurralColors.SurfaceHigh,
+                            ),
+                            scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+                        ) {
+                            Text(
+                                line.value.ifBlank { "♪" },
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = if (index == current) FontWeight.Bold else FontWeight.Normal,
+                                color = when {
+                                    !synced -> AurralColors.Text
+                                    index == current -> AurralColors.Text
+                                    index < current -> AurralColors.Tertiary
+                                    else -> AurralColors.Subtle
+                                },
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
                         }
-                    }
+                        // The space is kept on every line so text doesn't rewrap when it shows.
+                        Box(Modifier.padding(start = 6.dp).width(44.dp), contentAlignment = Alignment.Center) {
+                            if (here && synced && !following) {
+                                ActionButton(null, Icons.Refresh, {
+                                    // Focus goes to the X, as this button goes away.
+                                    runCatching { closeFocus.requestFocus() }
+                                    onSync()
+                                }, compact = true)
+                            }
+                        }
                     }
                 }
             }
@@ -460,7 +459,6 @@ private fun PanelFrame(
     title: String,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
-    action: @Composable (closeFocus: FocusRequester) -> Unit = {},
     content: @Composable (closeFocus: FocusRequester) -> Unit,
 ) {
     val closeFocus = remember { FocusRequester() }
@@ -470,8 +468,6 @@ private fun PanelFrame(
     Column(modifier) {
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            action(closeFocus)
-            Spacer(Modifier.width(10.dp))
             ActionButton(null, Icons.Close, onClose, Modifier.focusRequester(closeFocus), compact = true)
         }
         Box(Modifier.weight(1f)) { content(closeFocus) }

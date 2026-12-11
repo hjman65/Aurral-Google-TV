@@ -28,14 +28,43 @@ It is a companion to [Aurral Pocket](https://github.com/dylfrancis/aurral-pocket
 - An Aurral server new enough to serve the app contract v2 (`GET /api/health/bootstrap` reports `api.version: 2`), with onboarding finished.
 - An Android TV or Google TV device running Android 7.0 (API 24) or later.
 
-## Installing
+## Installing on a Google TV
 
-Download `aurral-tv-<version>.apk` from the [latest release](https://github.com/hjman65/Aurral-Google-TV/releases/latest) and sideload it:
+The app isn't in the Play Store, so you install it yourself ("sideload" it). This works on Google TV devices (Chromecast with Google TV, Google TV Streamer, TVs with Google TV) and on Android TV 7.0 or later. The newest version is always at:
 
-- **With adb**: turn on Developer options and network debugging on the TV, then `adb connect <tv-ip>:5555` and `adb install -r aurral-tv-<version>.apk`.
-- **Without a computer**: install an app such as Downloader or Send Files to TV from the Play Store on the TV, use it to fetch the APK, and allow it to install unknown apps when asked.
+```
+https://github.com/hjman65/Aurral-Google-TV/releases/latest/download/aurral-tv.apk
+```
 
-A newer release installs over an older one and keeps your sign-in and settings.
+### Option 1: with the Downloader app (no computer needed)
+
+1. **Turn on Developer options.** On the TV, open **Settings → System → About**, scroll to **Android TV OS build**, and press **OK** on it seven times, until it says you are a developer.
+2. **Install Downloader.** Open the Play Store on the TV (or the **Apps** tab), search for **Downloader** by AFTVnews, and install it.
+3. **Download the app.** Open Downloader, allow it to access files if asked, select the address box and type the link above. Typing is easier with the Google TV app on your phone, which works as a keyboard. Press **Go**.
+4. **Allow the install.** The first time, the TV says Downloader isn't allowed to install apps. Choose **Settings**, turn on **Downloader**, then press **Back**.
+5. **Install.** Choose **Install**, then **Done**. Downloader offers to delete the downloaded file; you can.
+6. **Open it.** Aurral is now in your apps. To pin it to the home screen, go to **Apps**, hold **OK** on Aurral and choose **Add to favorites**.
+
+If your TV's menus differ, the setting from step 4 is usually under **Settings → Apps → Security & restrictions → Unknown sources** (or **Install unknown apps**).
+
+### Option 2: from a computer, with adb
+
+1. Turn on Developer options as in step 1 above, then in **Settings → System → Developer options** turn on **USB debugging** (on some TVs, **Network debugging** or **Wireless debugging**).
+2. Find the TV's IP address under **Settings → Network & Internet**, tapping your network.
+3. On the computer, with [Android platform-tools](https://developer.android.com/tools/releases/platform-tools) installed, download the APK from the link above and run:
+
+   ```sh
+   adb connect <tv-ip>:5555
+   adb install -r aurral-tv.apk
+   ```
+
+4. The first time, the TV asks whether to allow USB debugging from this computer: choose **Allow**.
+
+On TVs with Wireless debugging, pair first with the code the TV shows: `adb pair <tv-ip>:<pairing-port>`, then `adb connect` with the port it lists.
+
+### Updating
+
+Install a newer version the same way, from the same link: it replaces the old one and keeps your sign-in and settings.
 
 ## Building
 
@@ -70,13 +99,13 @@ Without this file, a release build is signed with the debug key of the computer 
 
 ## Signing in
 
-1. Enter the server's address, for example `192.168.1.20:3001`, `aurral.example.com` or a Tailscale name. Addresses on your network are tried over `http` first; anything else is tried over `https` first. A reverse-proxy path such as `example.com/aurral` works too.
+1. Enter the server's address, for example `192.168.1.20:3001`, `aurral.example.com` or a Tailscale name. Addresses on your network (and Tailscale names) are tried over `http`, then `https`. Anything else is tried over `https` only, so your password is never sent unencrypted across the internet by accident; to use plain `http` with such a server anyway, type `http://` before the address. A reverse-proxy path such as `example.com/aurral` works too.
 2. Sign in with your Aurral username and password. Typing is easier with the Google TV app on your phone, which acts as a keyboard.
 3. On servers with pairing turned on, you can enter a pairing code instead. Pairing is also the way to sign in to servers that only allow single sign-on (OIDC).
 
 If a proxy in front of Aurral needs its own headers, such as Cloudflare Access service tokens, add them with **Proxy headers** before connecting. They go only to that server, and never follow a redirect to another host.
 
-The session token is sent only to the server you signed in to. The app keeps it in its private storage.
+The session token is sent only to the server you signed in to. The app keeps it in its private storage. It isn't included in backups or copied to a new device, and other apps on the TV can control playback but can't change what plays.
 
 ## Using the remote
 

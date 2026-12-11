@@ -21,6 +21,7 @@ import kotlin.math.roundToInt
  * tracks are turned down with the player's volume; quiet ones, if asked, are
  * turned up by at most 6 dB with Android's loudness enhancer.
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class Leveler(private val app: AurralTvApp, private val player: ExoPlayer) : Player.Listener {
     /** Aurral's answers by stream path: a measurement, or null for none. */
     private val measured = HashMap<String, Double?>()

@@ -1,5 +1,6 @@
 package com.aurral.tv.ui.screens
 
+import com.aurral.tv.core.toTracks
 import androidx.compose.runtime.getValue
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.produceState
@@ -34,7 +35,6 @@ import com.aurral.tv.ui.components.ScreenPadding
 import com.aurral.tv.ui.components.Shelf
 import com.aurral.tv.ui.nav.Route
 import com.aurral.tv.ui.rememberActions
-import java.time.LocalTime
 
 /**
  * Rows of what to play next: pick up where another device left off, radio,
@@ -67,7 +67,8 @@ fun HomeScreen() {
     val layout = query("discover-layout", staleMs = 5 * 60_000) { it.discoverLayout() }
     val sections = (layout.data ?: normalizeDiscoverLayout(null)).filter { it.enabled }.map { it.id }
 
-    val greeting = when (LocalTime.now().hour) {
+    // Calendar rather than java.time, which Android 7 lacks.
+    val greeting = when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
         in 5..11 -> "Good morning"
         in 12..17 -> "Good afternoon"
         else -> "Good evening"
@@ -86,7 +87,7 @@ fun HomeScreen() {
                     style = MaterialTheme.typography.headlineMedium,
                 )
                 Text(
-                    app.store.session.value?.serverUrl?.removePrefix("http://")?.removePrefix("https://").orEmpty(),
+                    session.serverUrl.removePrefix("http://").removePrefix("https://"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = AurralColors.Subtle,
                 )
@@ -264,14 +265,21 @@ fun startYourRadio(actions: com.aurral.tv.ui.Actions) {
     }
 }
 
-fun shuffleLibrary(actions: com.aurral.tv.ui.Actions) {
-    actions.playLoaded("Couldn't shuffle your Library.", shuffle = true) { api -> shuffledLibrary(api) }
+/** Shuffles the Library, or only its favorites or songs with a [status]. */
+fun shuffleLibrary(actions: com.aurral.tv.ui.Actions, favorite: Boolean = false, status: String? = null) {
+    actions.playLoaded("Couldn't shuffle your Library.", shuffle = true) { api -> shuffledLibrary(api, favorite, status) }
 }
 
-/** Up to 300 songs from across the Library, read from a few random pages. */
-private suspend fun shuffledLibrary(api: com.aurral.tv.core.AurralApi): List<com.aurral.tv.core.Track> {
-    val first = api.library("tracks", pageSize = 100, availableOnly = true)
+/** Up to 300 songs from across the Library (or the part [favorite] and [status] pick), read from a few random pages. */
+private suspend fun shuffledLibrary(
+    api: com.aurral.tv.core.AurralApi,
+    favorite: Boolean = false,
+    status: String? = null,
+): List<com.aurral.tv.core.Track> {
+    suspend fun page(number: Int) =
+        api.library("tracks", page = number, pageSize = 100, favorite = favorite, status = status, availableOnly = true)
+    val first = page(1)
     val pages = (first.total + 99) / 100
-    val others = (2..pages).shuffled().take(2).flatMap { api.library("tracks", page = it, pageSize = 100, availableOnly = true).tracks }
-    return (first.tracks + others).map { it.toTrack() }.filter { it.isPlayable }
+    val others = (2..pages).shuffled().take(2).flatMap { page(it).toTracks() }
+    return (first.toTracks() + others).filter { it.isPlayable }
 }

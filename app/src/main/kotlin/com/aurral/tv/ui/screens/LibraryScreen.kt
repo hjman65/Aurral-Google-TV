@@ -2,6 +2,7 @@
 
 package com.aurral.tv.ui.screens
 
+import com.aurral.tv.core.toTracks
 import com.aurral.tv.data.LibraryFilter
 import com.aurral.tv.data.AppStore
 import androidx.compose.runtime.remember
@@ -43,7 +44,6 @@ import androidx.tv.material3.Text
 import com.aurral.tv.core.LibAlbum
 import com.aurral.tv.core.LibArtist
 import com.aurral.tv.core.Track
-import com.aurral.tv.core.toTrack
 import com.aurral.tv.data.PageResult
 import com.aurral.tv.data.Paged
 import com.aurral.tv.data.paged
@@ -292,8 +292,7 @@ private fun SongList(filter: ListFilter, filterBar: @Composable () -> Unit) {
             "tracks", page = page, pageSize = 100, sort = filter.sort.sort, direction = filter.sort.direction,
             favorite = filter.favorites, status = filter.status.value, availableOnly = true,
         )
-        val albums = result.albums.associateBy { it.id }
-        PageResult(result.tracks.map { track -> track.toTrack(albums[track.albums.firstOrNull()?.albumId]) }, result.hasMore, result.total)
+        PageResult(result.toTracks(), result.hasMore, result.total)
     }
     val state = rememberLazyListState()
     LoadMoreWhenNear(list) { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
@@ -306,7 +305,7 @@ private fun SongList(filter: ListFilter, filterBar: @Composable () -> Unit) {
             ActionButton(
                 "Shuffle",
                 Icons.Shuffle,
-                { if (filter.isDefault) shuffleLibrary(actions) else shuffleFiltered(actions, filter) },
+                { shuffleLibrary(actions, filter.favorites, filter.status.value) },
                 enabled = !empty,
                 focusKey = "songs:shuffle",
             )
@@ -332,21 +331,6 @@ private fun SongList(filter: ListFilter, filterBar: @Composable () -> Unit) {
                 }
             }
         }
-    }
-}
-
-/** Shuffles up to 300 of the songs the filter matches, from a few random pages. */
-private fun shuffleFiltered(actions: com.aurral.tv.ui.Actions, filter: ListFilter) {
-    actions.playLoaded("Couldn't shuffle these songs.", shuffle = true) { api ->
-        suspend fun page(number: Int) = api.library(
-            "tracks", page = number, pageSize = 100, favorite = filter.favorites, status = filter.status.value, availableOnly = true,
-        ).let { result ->
-            val albums = result.albums.associateBy { it.id }
-            result.tracks.map { it.toTrack(albums[it.albums.firstOrNull()?.albumId]) }
-        }
-        val first = api.library("tracks", pageSize = 1, favorite = filter.favorites, status = filter.status.value, availableOnly = true)
-        val pages = ((first.total + 99) / 100).coerceAtLeast(1)
-        (1..pages).shuffled().take(3).flatMap { page(it) }.filter { it.isPlayable }
     }
 }
 
@@ -387,8 +371,7 @@ private fun FavoritesView() {
     val actions = rememberActions()
     val songs = query("favorites/songs", staleMs = 10_000) { api ->
         val result = api.library("tracks", pageSize = 100, favorite = true, sort = "favorited", availableOnly = false)
-        val albums = result.albums.associateBy { it.id }
-        result.tracks.map { it.toTrack(albums[it.albums.firstOrNull()?.albumId]) }
+        result.toTracks()
     }
     val albums = query("favorites/albums", staleMs = 10_000) { api -> api.library("albums", pageSize = 60, favorite = true, sort = "favorited").albums }
     val artists = query("favorites/artists", staleMs = 10_000) { api -> api.library("artists", pageSize = 60, favorite = true, sort = "favorited").artists }
@@ -438,8 +421,7 @@ fun GenreScreen(route: Route.Genre) {
             ActionButton("Shuffle genre", Icons.Shuffle, {
                 actions.playLoaded(shuffle = true) { api ->
                     val result = api.library("tracks", pageSize = 100, genre = route.name, availableOnly = true)
-                    val albums = result.albums.associateBy { it.id }
-                    result.tracks.map { it.toTrack(albums[it.albums.firstOrNull()?.albumId]) }
+                    result.toTracks()
                 }
             }, emphasized = true, focusKey = "genre:shuffle")
         }

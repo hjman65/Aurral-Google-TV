@@ -92,8 +92,26 @@ class PlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 
-    /** Items from the app's controller arrive without their URI; rebuild them for the current server. */
     private inner class Callback : MediaSession.Callback {
+        /**
+         * Any app on the TV can reach the session. The system (notifications,
+         * Assistant, the remote's media keys) and this app get every command;
+         * other apps get playback controls but can't put their own items in
+         * the queue.
+         */
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            if (controller.packageName == packageName || controller.isTrusted) return super.onConnect(session, controller)
+            val commands = MediaSession.ConnectionResult.DEFAULT_UNTRUSTED_PLAYER_COMMANDS.buildUpon()
+                .remove(Player.COMMAND_SET_MEDIA_ITEM)
+                .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                .build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+                .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_UNTRUSTED_SESSION_COMMANDS)
+                .setAvailablePlayerCommands(commands)
+                .build()
+        }
+
+        /** Items from the app's controller arrive without their URI; rebuild them for the current server. Others are dropped. */
         override fun onAddMediaItems(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
@@ -102,8 +120,8 @@ class PlaybackService : MediaSessionService() {
             val app = aurralApp
             val api = app.api.value
             val options = MediaItems.options(app)
-            val rebuilt = mediaItems.map { item ->
-                val track = MediaItems.track(item) ?: return@map item
+            val rebuilt = mediaItems.mapNotNull { item ->
+                val track = MediaItems.track(item) ?: return@mapNotNull null
                 MediaItems.build(track, api, options, MediaItems.isFlacCopy(item), MediaItems.isFromRadio(item))
             }
             return Futures.immediateFuture(rebuilt.toMutableList())

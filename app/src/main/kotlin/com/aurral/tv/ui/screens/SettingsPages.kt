@@ -21,7 +21,6 @@ import androidx.compose.ui.unit.dp
 import com.aurral.tv.core.ApiException
 import com.aurral.tv.core.DiscoverLayoutEntry
 import com.aurral.tv.core.ScrobbleConnection
-import com.aurral.tv.core.normalizeDiscoverLayout
 import com.aurral.tv.data.friendly
 import com.aurral.tv.data.query
 import com.aurral.tv.playback.MediaItems
