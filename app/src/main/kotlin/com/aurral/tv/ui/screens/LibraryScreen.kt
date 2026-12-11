@@ -47,11 +47,13 @@ import com.aurral.tv.data.query
 import com.aurral.tv.ui.AurralColors
 import com.aurral.tv.ui.Icons
 import com.aurral.tv.ui.LocalApp
+import com.aurral.tv.ui.LocalMenu
 import com.aurral.tv.ui.LocalNavigator
 import com.aurral.tv.ui.components.ActionButton
 import com.aurral.tv.ui.components.EmptyView
 import com.aurral.tv.ui.components.ErrorView
 import com.aurral.tv.ui.components.Loading
+import com.aurral.tv.ui.components.MenuItem
 import com.aurral.tv.ui.components.ScreenPadding
 import com.aurral.tv.ui.components.Shelf
 import com.aurral.tv.ui.components.TrackRow
@@ -94,38 +96,42 @@ fun LibraryScreen() {
                     }
                 }
             }
-            Spacer(Modifier.weight(1f))
-            val sorts = when (tab) {
-                0 -> albumSorts to albumSort
-                1 -> artistSorts to artistSort
-                2 -> songSorts to songSort
-                else -> null
-            }
-            if (sorts != null) {
-                ActionButton(
-                    sorts.first[sorts.second].label,
-                    Icons.Sort,
-                    onClick = {
-                        when (tab) {
-                            0 -> albumSort = (albumSort + 1) % albumSorts.size
-                            1 -> artistSort = (artistSort + 1) % artistSorts.size
-                            2 -> songSort = (songSort + 1) % songSorts.size
-                        }
-                    },
-                    focusKey = "sort",
-                )
-            }
         }
         Spacer(Modifier.height(12.dp))
+        // Albums and Artists have no Play row, so their sort button sits under
+        // the tabs; Songs puts it under Play and Shuffle.
+        when (tab) {
+            0 -> SortButton(albumSorts, albumSort, "albums") { albumSort = it }
+            1 -> SortButton(artistSorts, artistSort, "artists") { artistSort = it }
+        }
         Box(Modifier.fillMaxSize()) {
             when (tab) {
                 0 -> AlbumGrid(albumSorts[albumSort])
                 1 -> ArtistGrid(artistSorts[artistSort])
-                2 -> SongList(songSorts[songSort])
+                2 -> SongList(songSorts[songSort]) { SortButton(songSorts, songSort, "songs", Modifier.padding(top = 10.dp)) { songSort = it } }
                 3 -> GenreGrid()
                 else -> FavoritesView()
             }
         }
+    }
+}
+
+/** A small "Sort: Name" button that picks the order from a menu. */
+@Composable
+private fun SortButton(sorts: List<Sort>, selected: Int, what: String, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
+    val menu = LocalMenu.current
+    Box(modifier.padding(horizontal = ScreenPadding)) {
+        ActionButton(
+            "Sort: ${sorts[selected].label}",
+            Icons.Sort,
+            onClick = {
+                menu.show("Sort $what by", sorts.mapIndexed { index, sort ->
+                    MenuItem(sort.label, if (index == selected) Icons.Check else null) { onSelect(index) }
+                })
+            },
+            focusKey = "sort:$what",
+            compact = true,
+        )
     }
 }
 
@@ -200,7 +206,7 @@ private fun ArtistGrid(sort: Sort) {
 }
 
 @Composable
-private fun SongList(sort: Sort) {
+private fun SongList(sort: Sort, sortButton: @Composable () -> Unit) {
     val actions = rememberActions()
     val list = paged<Track>("library/songs/${sort.sort}", keyOf = { it.key }) { api, page ->
         val result = api.library("tracks", page = page, pageSize = 100, sort = sort.sort, direction = sort.direction, availableOnly = true)
@@ -218,6 +224,7 @@ private fun SongList(sort: Sort) {
                     Text("$it songs", color = AurralColors.Subtle, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 14.dp))
                 }
             }
+            sortButton()
             LazyColumn(
                 state = state,
                 contentPadding = PaddingValues(start = ScreenPadding - 14.dp, end = ScreenPadding, top = 8.dp, bottom = 48.dp),

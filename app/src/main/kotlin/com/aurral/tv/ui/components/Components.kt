@@ -236,13 +236,15 @@ fun ActionButton(
     focusKey: String? = null,
     primary: Boolean = false,
     tint: Color? = null,
+    compact: Boolean = false,
 ) {
     val shape = RoundedCornerShape(50)
+    val height = if (compact) 36.dp else 48.dp
     Surface(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier
-            .height(48.dp)
+            .height(height)
             .then(if (focusKey != null) Modifier.rememberFocus(focusKey, primary) else Modifier),
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
@@ -256,19 +258,25 @@ fun ActionButton(
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
     ) {
         Row(
-            Modifier.padding(horizontal = if (label == null) 12.dp else 22.dp).height(48.dp),
+            Modifier.padding(horizontal = if (label == null) 12.dp else if (compact) 16.dp else 22.dp).height(height),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
         ) {
             if (icon != null) {
                 Icon(
                     icon,
                     contentDescription = label,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(if (compact) 18.dp else 24.dp),
                     tint = tint ?: androidx.tv.material3.LocalContentColor.current,
                 )
             }
-            if (label != null) Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            if (label != null) {
+                Text(
+                    label,
+                    style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
