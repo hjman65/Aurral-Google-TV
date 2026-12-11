@@ -616,3 +616,57 @@ data class ActivityPage(
     val total: Int = 0,
     val paused: Boolean = false,
 )
+
+// ---------------------------------------------------------------- settings
+
+/** Where Aurral reads a user's listening history from. Null means not set. */
+@Serializable
+data class ListenHistory(
+    /** ListenBrainz username. */
+    val listenbrainz: String? = null,
+    /** Koito base URL, as the server normalized it. */
+    val koito: String? = null,
+)
+
+@Serializable
+data class ScrobbleConnection(
+    val connected: Boolean = false,
+    /** The account name on that service, or the Koito host. */
+    val displayName: String? = null,
+    val connectedAt: Long? = null,
+)
+
+@Serializable
+data class ScrobbleStatus(
+    val listenbrainz: ScrobbleConnection = ScrobbleConnection(),
+    val koito: ScrobbleConnection = ScrobbleConnection(),
+)
+
+@Serializable
+data class ScrobbleLink(val connected: Boolean = false, val displayName: String? = null)
+
+/** One section of the Discover (Home) layout the web app, Pocket and this app share. */
+@Serializable
+data class DiscoverLayoutEntry(val id: String, val enabled: Boolean = true, val style: String? = null)
+
+@Serializable
+data class DiscoverLayoutResponse(val layout: List<DiscoverLayoutEntry>? = null)
+
+@Serializable
+data class LibraryScanJob(val queued: Boolean = false, val jobId: Long? = null)
+
+/** Aurral's Discover sections in its default order, as `lib/discoverLayout.ts` lists them. */
+val DISCOVER_SECTION_IDS = listOf(
+    "recentlyAdded", "madeForYou", "playlists", "recommendedShows", "recentReleases",
+    "news", "recommended", "globalTop", "genreSections",
+)
+
+/**
+ * A stored layout completed the way the server does it: unknown and repeated
+ * ids dropped, missing ones appended enabled. Null (never saved) is the default.
+ */
+fun normalizeDiscoverLayout(layout: List<DiscoverLayoutEntry>?): List<DiscoverLayoutEntry> {
+    val seen = mutableSetOf<String>()
+    val known = layout.orEmpty().filter { it.id in DISCOVER_SECTION_IDS && seen.add(it.id) }
+    return known + DISCOVER_SECTION_IDS.filter { it !in seen }.map { DiscoverLayoutEntry(it, true) }
+}

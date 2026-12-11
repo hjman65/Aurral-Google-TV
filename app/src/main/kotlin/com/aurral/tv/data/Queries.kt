@@ -102,7 +102,13 @@ data class PageResult<T>(val items: List<T>, val hasMore: Boolean, val total: In
 
 /** A list read a page at a time as the listener scrolls toward its end. */
 @Stable
-class Paged<T>(private val fetch: suspend (page: Int) -> PageResult<T>) {
+class Paged<T>(
+    private val keyOf: ((T) -> Any)? = null,
+    private val fetch: suspend (page: Int) -> PageResult<T>,
+) {
+    // Pages are read by offset, so an item can come round again when the
+    // Library changes between reads; it is shown once.
+    private val seen = HashSet<Any>()
     val items = mutableStateListOf<T>()
     var hasMore by mutableStateOf(true)
         private set
@@ -117,6 +123,14 @@ class Paged<T>(private val fetch: suspend (page: Int) -> PageResult<T>) {
 
     val isEmptyAndDone: Boolean get() = items.isEmpty() && !hasMore && !loading
 
+    /** After a failed page, tries it again. */
+    fun retry(scope: CoroutineScope) {
+        if (loading) return
+        error = null
+        hasMore = true
+        loadMore(scope)
+    }
+
     fun loadMore(scope: CoroutineScope) {
         if (loading || !hasMore) return
         loading = true
@@ -124,7 +138,7 @@ class Paged<T>(private val fetch: suspend (page: Int) -> PageResult<T>) {
             try {
                 val result = fetch(page + 1)
                 page += 1
-                items.addAll(result.items)
+                items.addAll(if (keyOf == null) result.items else result.items.filter { seen.add(keyOf.invoke(it)) })
                 hasMore = result.hasMore && result.items.isNotEmpty()
                 total = result.total ?: total
                 error = null
@@ -142,11 +156,11 @@ class Paged<T>(private val fetch: suspend (page: Int) -> PageResult<T>) {
 
 /** A paged list kept in the session cache under [key]. */
 @Composable
-fun <T> paged(key: String, fetch: suspend (AurralApi, Int) -> PageResult<T>): Paged<T> {
+fun <T> paged(key: String, keyOf: ((T) -> Any)? = null, fetch: suspend (AurralApi, Int) -> PageResult<T>): Paged<T> {
     val app = LocalApp.current
     val api = LocalApi.current
     val list = remember("${api.serverUrl}|$key") {
-        app.cache.paged("${api.serverUrl}|$key") { Paged { page -> fetch(api, page) } }
+        app.cache.paged("${api.serverUrl}|$key") { Paged(keyOf) { page -> fetch(api, page) } }
     }
     LaunchedEffect(list) { if (list.items.isEmpty()) list.loadMore(app.scope) }
     return list

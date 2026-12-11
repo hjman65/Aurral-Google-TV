@@ -61,6 +61,7 @@ import com.aurral.tv.ui.screens.NowPlayingScreen
 import com.aurral.tv.ui.screens.PlaylistScreen
 import com.aurral.tv.ui.screens.PlaylistsScreen
 import com.aurral.tv.ui.screens.SearchScreen
+import com.aurral.tv.ui.screens.SettingsPageScreen
 import com.aurral.tv.ui.screens.SettingsScreen
 
 /** Signed out, the connect flow; signed in, the app. */
@@ -239,5 +240,6 @@ private fun Screen(route: Route) {
         is Route.Playlist -> PlaylistScreen(route)
         is Route.BrowsePlaylist -> BrowsePlaylistScreen(route)
         is Route.Genre -> GenreScreen(route)
+        is Route.SettingsPage -> SettingsPageScreen(route)
     }
 }

@@ -43,6 +43,9 @@ sealed interface Route {
     data class BrowsePlaylist(val provider: String, val id: String, val name: String, val artworkUrl: String? = null) : Route
 
     @Serializable data class Genre(val name: String) : Route
+
+    /** One page of Settings: account, listening, playback, home or server. */
+    @Serializable data class SettingsPage(val page: String) : Route
 }
 
 val Route.isTopLevel: Boolean

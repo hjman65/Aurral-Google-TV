@@ -34,6 +34,7 @@ class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private lateinit var player: ExoPlayer
     private var reporter: PlaybackReporter? = null
+    private var leveler: Leveler? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -71,6 +72,7 @@ class PlaybackService : MediaSessionService() {
             .setCallback(Callback())
             .build()
         reporter = PlaybackReporter(app, player).also { it.start() }
+        leveler = Leveler(app, player).also { it.start() }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -81,6 +83,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         reporter?.stop()
+        leveler?.stop()
         session?.run {
             player.release()
             release()
@@ -98,10 +101,10 @@ class PlaybackService : MediaSessionService() {
         ): ListenableFuture<MutableList<MediaItem>> {
             val app = aurralApp
             val api = app.api.value
-            val flac = app.store.session.value?.hasFeature("streamFlac") == true
+            val options = MediaItems.options(app)
             val rebuilt = mediaItems.map { item ->
                 val track = MediaItems.track(item) ?: return@map item
-                MediaItems.build(track, api, flac, MediaItems.isFlacCopy(item), MediaItems.isFromRadio(item))
+                MediaItems.build(track, api, options, MediaItems.isFlacCopy(item), MediaItems.isFromRadio(item))
             }
             return Futures.immediateFuture(rebuilt.toMutableList())
         }
@@ -128,12 +131,31 @@ class PlaybackService : MediaSessionService() {
                 PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
                 PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
             )
+            if (playOriginal()) return
             if (decoding && useFlacCopy()) return
             if (player.hasNextMediaItem()) {
                 player.seekToNextMediaItem()
                 player.prepare()
                 player.play()
             }
+        }
+
+        /** A converted stream that failed plays the original file instead. */
+        private fun playOriginal(): Boolean {
+            val item = player.currentMediaItem ?: return false
+            if (!MediaItems.isConverted(item)) return false
+            val track = MediaItems.track(item) ?: return false
+            MediaItems.conversionFailed = true
+            val app = aurralApp
+            val position = player.currentPosition
+            player.replaceMediaItem(
+                player.currentMediaItemIndex,
+                MediaItems.build(track, app.api.value, MediaItems.options(app), fromRadio = MediaItems.isFromRadio(item)),
+            )
+            player.seekTo(position)
+            player.prepare()
+            player.play()
+            return true
         }
 
         private fun useFlacCopy(): Boolean {
@@ -145,7 +167,7 @@ class PlaybackService : MediaSessionService() {
             val position = player.currentPosition
             player.replaceMediaItem(
                 player.currentMediaItemIndex,
-                MediaItems.build(track, app.api.value, canConvertToFlac = true, flacCopy = true, fromRadio = MediaItems.isFromRadio(item)),
+                MediaItems.build(track, app.api.value, MediaItems.options(app).copy(canConvertToFlac = true), flacCopy = true, fromRadio = MediaItems.isFromRadio(item)),
             )
             player.seekTo(position)
             player.prepare()

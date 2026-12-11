@@ -4,6 +4,7 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import com.aurral.tv.AurralTvApp
 import com.aurral.tv.core.AurralApi
 import com.aurral.tv.core.AurralJson
 import com.aurral.tv.core.Track
@@ -17,28 +18,69 @@ object MediaItems {
     private const val EXTRA_TRACK = "aurral.track"
     private const val EXTRA_FLAC = "aurral.flac"
     private const val EXTRA_RADIO = "aurral.radio"
+    private const val EXTRA_CONVERTED = "aurral.converted"
+
+    /**
+     * Set when Aurral failed to convert a stream, as a server without ffmpeg
+     * does; songs then play as they are until the app restarts.
+     */
+    @Volatile var conversionFailed = false
 
     /** Codecs a TV's decoders usually can't play, which Aurral can convert to FLAC. */
     private val NEEDS_FLAC = setOf("alac", "ape", "wv", "wavpack", "dsf", "dff", "tta", "mpc", "wma", "aif", "aiff")
 
+    /** What the server can convert, and what this TV asked for in Settings. */
+    data class StreamOptions(
+        val canConvertToFlac: Boolean,
+        /** `mp3`, `aac` or `opus` when the server transcodes and the listener chose one. */
+        val format: String? = null,
+        val kbps: Int = 256,
+    )
+
+    fun options(app: AurralTvApp): StreamOptions {
+        val session = app.store.session.value
+        val settings = app.store.settings.value
+        val transcodes = session?.hasFeature("streamTranscoding") == true
+        return StreamOptions(
+            canConvertToFlac = session?.hasFeature("streamFlac") == true,
+            format = settings.streamFormat?.takeIf { transcodes && it in TRANSCODE_FORMATS && !conversionFailed },
+            // Opus takes at most 256 kbps.
+            kbps = if (settings.streamFormat == "opus") settings.streamKbps.coerceAtMost(256) else settings.streamKbps,
+        )
+    }
+
+    val TRANSCODE_FORMATS = listOf("mp3", "aac", "opus")
+
+    /** The routes Aurral transcodes: Library and playlist streams. */
+    private val TRANSCODABLE = Regex("^/(?:library/(?:file-)?stream/[^/?#]+/[^/?#]+|playlists/stream/[^/?#]+)\$")
+
     fun build(
         track: Track,
         api: AurralApi?,
-        canConvertToFlac: Boolean,
+        options: StreamOptions,
         flacCopy: Boolean = false,
         fromRadio: Boolean = false,
     ): MediaItem {
-        val useFlac = track.streamPath != null && canConvertToFlac &&
-            (flacCopy || track.format?.lowercase() in NEEDS_FLAC)
+        val stream = track.streamPath
+        // A FLAC copy asked for after a failure wins; then the chosen quality; then
+        // a FLAC copy for a codec TVs can't decode.
+        val useFlac = stream != null && options.canConvertToFlac &&
+            (flacCopy || (options.format == null && track.format?.lowercase() in NEEDS_FLAC))
+        val transcode = stream != null && !useFlac && options.format != null && TRANSCODABLE.matches(stream)
         val url = when {
             api == null -> null
-            track.streamPath != null -> api.resolve(track.streamPath) + if (useFlac) "?format=flac" else ""
+            stream != null -> api.resolve(stream) + when {
+                useFlac -> "?format=flac"
+                transcode -> "?format=${options.format}&maxBitRate=${options.kbps}"
+                else -> ""
+            }
             else -> api.resolve(track.previewUrl)
         }
         val extras = Bundle().apply {
             putString(EXTRA_TRACK, AurralJson.encodeToString(Track.serializer(), track))
             putBoolean(EXTRA_FLAC, useFlac)
             putBoolean(EXTRA_RADIO, fromRadio)
+            putBoolean(EXTRA_CONVERTED, transcode)
         }
         val metadata = MediaMetadata.Builder()
             .setTitle(track.title)
@@ -68,6 +110,9 @@ object MediaItems {
 
     fun isFlacCopy(item: MediaItem?): Boolean =
         item?.mediaMetadata?.extras?.getBoolean(EXTRA_FLAC) == true
+
+    fun isConverted(item: MediaItem?): Boolean =
+        item?.mediaMetadata?.extras?.getBoolean(EXTRA_CONVERTED) == true
 
     fun isFromRadio(item: MediaItem?): Boolean =
         item?.mediaMetadata?.extras?.getBoolean(EXTRA_RADIO) == true

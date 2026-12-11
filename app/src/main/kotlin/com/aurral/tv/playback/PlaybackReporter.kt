@@ -134,7 +134,7 @@ class PlaybackReporter(private val app: AurralTvApp, private val player: ExoPlay
      */
     private fun extendWithRadio() {
         val api = api ?: return
-        if (extending || !app.store.autoplay.value) return
+        if (extending || !app.store.settings.value.autoplay) return
         if (player.repeatMode != Player.REPEAT_MODE_OFF || player.shuffleModeEnabled) return
         val remaining = player.mediaItemCount - 1 - player.currentMediaItemIndex
         if (remaining > 1 || player.mediaItemCount == 0) return
@@ -147,8 +147,8 @@ class PlaybackReporter(private val app: AurralTvApp, private val player: ExoPlay
         app.scope.launch {
             try {
                 val more = api.radio(trackIds = seeds, exclude = exclude, limit = 20)
-                val flac = app.store.session.value?.hasFeature("streamFlac") == true
-                val items = more.map { MediaItems.build(it.toTrack(), api, flac, fromRadio = true) }
+                val options = MediaItems.options(app)
+                val items = more.map { MediaItems.build(it.toTrack(), api, options, fromRadio = true) }
                 if (items.isNotEmpty()) {
                     val ended = player.playbackState == Player.STATE_ENDED
                     player.addMediaItems(items)

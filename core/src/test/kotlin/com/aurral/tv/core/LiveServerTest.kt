@@ -98,4 +98,14 @@ class LiveServerTest {
         api.recentArtists()
         Unit
     }
+
+    @Test fun `listening settings read and round-trip`() = runBlocking {
+        val before = api.listeningHistory()
+        api.scrobbleStatus()
+        val saved = api.updateListeningHistory(mapOf("listenbrainz" to "aurral-tv-test"))
+        assertEquals("aurral-tv-test", saved.listenbrainz)
+        val restored = api.updateListeningHistory(mapOf("listenbrainz" to before.listenbrainz))
+        assertEquals(before.listenbrainz, restored.listenbrainz)
+        assertEquals(DISCOVER_SECTION_IDS.size, api.discoverLayout().size)
+    }
 }

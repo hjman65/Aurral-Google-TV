@@ -35,6 +35,8 @@ data class Session(
     /** The server's app-contract features, from its bootstrap. */
     val features: List<String> = emptyList(),
     val serverVersion: String? = null,
+    /** Headers a reverse proxy in front of Aurral needs, such as Cloudflare Access service tokens. */
+    val headers: Map<String, String> = emptyMap(),
 ) {
     fun hasFeature(name: String): Boolean = name in features
 }
@@ -50,23 +52,25 @@ class ApiException(
 }
 
 /**
- * Adds the session token to requests for the signed-in server's own origin, so
- * images and audio authenticate without putting the token in a URL. Another
- * host never gets it; OkHttp also drops the header when a redirect leaves the
- * origin.
+ * Adds the session token and any proxy headers to requests for the signed-in
+ * server's own origin, so images and audio authenticate without putting the
+ * token in a URL. It runs as a network interceptor, once per hop, so a
+ * redirect to another host (such as a preview clip) never carries them.
  */
 class AuthInterceptor(private val session: () -> Session?) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        val current = session()
-        val token = current?.token
-        if (token == null || request.header("Authorization") != null) return chain.proceed(request)
+        val current = session() ?: return chain.proceed(request)
         val server = current.serverUrl.toHttpUrlOrNull() ?: return chain.proceed(request)
         val url = request.url
         if (url.scheme != server.scheme || url.host != server.host || url.port != server.port) {
             return chain.proceed(request)
         }
-        return chain.proceed(request.newBuilder().header("Authorization", "Bearer $token").build())
+        val builder = request.newBuilder()
+        current.headers.forEach { (name, value) -> if (request.header(name) == null) builder.header(name, value) }
+        val token = current.token
+        if (token != null && request.header("Authorization") == null) builder.header("Authorization", "Bearer $token")
+        return chain.proceed(builder.build())
     }
 }
 
@@ -77,8 +81,22 @@ fun defaultHttpClient(userAgent: String, session: () -> Session?): OkHttpClient 
         .addInterceptor { chain ->
             chain.proceed(chain.request().newBuilder().header("User-Agent", userAgent).build())
         }
-        .addInterceptor(AuthInterceptor(session))
+        .addNetworkInterceptor(AuthInterceptor(session))
         .build()
+
+/**
+ * A client that also sends [headers] to [hosts], once per hop, for a server
+ * behind a proxy before there is a session to carry them.
+ */
+fun OkHttpClient.withProxyHeaders(hosts: Set<String>, headers: Map<String, String>): OkHttpClient =
+    if (headers.isEmpty()) this
+    else newBuilder().addNetworkInterceptor { chain ->
+        val request = chain.request()
+        if (request.url.host !in hosts) return@addNetworkInterceptor chain.proceed(request)
+        val builder = request.newBuilder()
+        headers.forEach { (name, value) -> builder.header(name, value) }
+        chain.proceed(builder.build())
+    }.build()
 
 /** The result of finding an Aurral server at an address someone typed. */
 data class ServerProbe(val serverUrl: String, val bootstrap: Bootstrap)
@@ -402,6 +420,76 @@ class AurralApi(
     fun flowArtworkPath(playlistId: String, revision: Long?): String =
         "/api/playlists/artwork/${urlSegment(playlistId)}" + (revision?.let { "?v=$it" } ?: "")
 
+    // ------------------------------------------------------------ settings
+
+    suspend fun listeningHistory(): ListenHistory = get("users/me/listening-history")
+
+    /** Changes only the services named; a blank value clears that one. */
+    suspend fun updateListeningHistory(changes: Map<String, String?>): ListenHistory = send(
+        "PATCH",
+        "users/me/listening-history",
+        buildJsonObject { changes.forEach { (service, value) -> put(service, value?.trim()?.ifBlank { null }) } },
+    )
+
+    suspend fun scrobbleStatus(): ScrobbleStatus = get("scrobbling/status")
+
+    /** [service] is `listenbrainz` or `koito`. */
+    suspend fun linkScrobbler(service: String, token: String): ScrobbleLink =
+        send("PUT", "scrobbling/${urlSegment(service)}/link", buildJsonObject { put("token", token.trim()) })
+
+    suspend fun unlinkScrobbler(service: String) {
+        call("DELETE", "scrobbling/${urlSegment(service)}/link")
+    }
+
+    suspend fun changePassword(currentPassword: String, newPassword: String) {
+        call(
+            "POST",
+            "users/me/password",
+            body = buildJsonObject {
+                put("currentPassword", currentPassword)
+                put("newPassword", newPassword)
+            }.toString(),
+        )
+    }
+
+    suspend fun discoverLayout(): List<DiscoverLayoutEntry> =
+        normalizeDiscoverLayout(get<DiscoverLayoutResponse>("users/me/discover-layout").layout)
+
+    suspend fun saveDiscoverLayout(layout: List<DiscoverLayoutEntry>): List<DiscoverLayoutEntry> =
+        normalizeDiscoverLayout(
+            decode<DiscoverLayoutResponse>(
+                call(
+                    "PATCH",
+                    "users/me/discover-layout",
+                    body = AurralJson.encodeToString(DiscoverLayoutResponse.serializer(), DiscoverLayoutResponse(layout)),
+                ),
+            ).layout ?: layout,
+        )
+
+    /** Admins only. A quick scan reads new and changed files; a full scan reads every file again. */
+    suspend fun scanLibrary(full: Boolean): LibraryScanJob =
+        send("POST", "library/refresh", buildJsonObject { put("mode", if (full) "full" else "quick") })
+
+    private val noRedirects: OkHttpClient by lazy { http.newBuilder().followRedirects(false).build() }
+
+    /**
+     * A stream's integrated loudness in LUFS, from the `X-Aurral-Loudness`
+     * header of a HEAD request. Null when Aurral has no measurement or the
+     * request fails. The first ask can wait while Aurral reads the file.
+     */
+    suspend fun streamLoudness(streamPath: String): Double? {
+        val url = resolve(streamPath) ?: return null
+        val request = Request.Builder().url(url).head().build()
+        return try {
+            noRedirects.newCall(request).executeAsync().use { response ->
+                if (!response.isSuccessful) null
+                else response.header("X-Aurral-Loudness")?.toDoubleOrNull()?.takeIf { it.isFinite() }
+            }
+        } catch (e: IOException) {
+            null
+        }
+    }
+
     // ------------------------------------------------------------ search
 
     suspend fun searchLibrary(query: String, limit: Int = 30): LibrarySearch =
@@ -483,13 +571,14 @@ class AurralApi(
          * in turn. Throws an [ApiException] that says what went wrong when no
          * candidate answers as an Aurral server this app supports.
          */
-        suspend fun probe(http: OkHttpClient, input: String): ServerProbe {
+        suspend fun probe(http: OkHttpClient, input: String, headers: Map<String, String> = emptyMap()): ServerProbe {
             val candidates = ServerAddress.candidates(input)
             if (candidates.isEmpty()) throw ApiException(0, "Enter your server's address, like 192.168.1.20:3001.")
+            val client = http.withProxyHeaders(candidates.mapNotNull { it.toHttpUrlOrNull()?.host }.toSet(), headers)
             var lastError: ApiException? = null
             for (candidate in candidates) {
                 val bootstrap = try {
-                    AurralApi(http, candidate).bootstrap()
+                    AurralApi(client, candidate).bootstrap()
                 } catch (e: ApiException) {
                     lastError = e
                     continue

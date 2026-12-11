@@ -33,17 +33,20 @@ import androidx.tv.material3.Text
 import com.aurral.tv.R
 import com.aurral.tv.core.ApiException
 import com.aurral.tv.core.AurralApi
+import com.aurral.tv.core.withProxyHeaders
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.aurral.tv.core.Bootstrap
 import com.aurral.tv.core.LoginResponse
 import com.aurral.tv.core.Session
 import com.aurral.tv.ui.AurralColors
+import com.aurral.tv.ui.Icons
 import com.aurral.tv.ui.LocalApp
 import com.aurral.tv.ui.components.ActionButton
 import com.aurral.tv.ui.components.TextInput
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class Step { Address, Password, Code }
+private enum class Step { Address, Headers, Password, Code }
 
 /**
  * Finds the server, then signs in. Typing with a remote is slow, so the
@@ -64,6 +67,8 @@ fun ConnectScreen() {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var server by remember { mutableStateOf<Pair<String, Bootstrap>?>(null) }
+    // Headers for a proxy in front of the server, such as Cloudflare Access.
+    var headers by remember { mutableStateOf(emptyMap<String, String>()) }
 
     val addressFocus = remember { FocusRequester() }
     val userFocus = remember { FocusRequester() }
@@ -79,6 +84,7 @@ fun ConnectScreen() {
                 user = login?.user ?: boot.user,
                 features = boot.api?.features.orEmpty(),
                 serverVersion = boot.appVersion,
+                headers = headers,
             ),
         )
     }
@@ -89,7 +95,7 @@ fun ConnectScreen() {
         error = null
         scope.launch {
             try {
-                val probe = AurralApi.probe(app.http, address)
+                val probe = AurralApi.probe(app.http, address, headers)
                 server = probe.serverUrl to probe.bootstrap
                 if (!probe.bootstrap.authRequired) {
                     finish(probe.serverUrl, probe.bootstrap, null)
@@ -111,7 +117,8 @@ fun ConnectScreen() {
         error = null
         scope.launch {
             try {
-                val api = AurralApi(app.http, serverUrl)
+                val host = setOfNotNull(serverUrl.toHttpUrlOrNull()?.host)
+                val api = AurralApi(app.http.withProxyHeaders(host, headers), serverUrl)
                 val login = if (step == Step.Code) api.pair(code.trim()) else api.login(username.trim(), password)
                 finish(serverUrl, boot, login)
             } catch (e: ApiException) {
@@ -132,6 +139,7 @@ fun ConnectScreen() {
         runCatching {
             when (step) {
                 Step.Address -> addressFocus.requestFocus()
+                Step.Headers -> Unit
                 Step.Password -> (if (username.isBlank()) userFocus else passwordFocus).requestFocus()
                 Step.Code -> codeFocus.requestFocus()
             }
@@ -174,7 +182,24 @@ fun ConnectScreen() {
                         onSubmit = ::connect,
                         focusRequester = addressFocus,
                     )
-                    ActionButton(if (busy) "Connecting…" else "Connect", null, ::connect, emphasized = true, enabled = !busy)
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        ActionButton(if (busy) "Connecting…" else "Connect", null, ::connect, emphasized = true, enabled = !busy)
+                        ActionButton(
+                            if (headers.isEmpty()) "Proxy headers" else "Proxy headers (${headers.size})",
+                            null,
+                            { step = Step.Headers; error = null },
+                        )
+                    }
+                }
+                Step.Headers -> {
+                    Text("Proxy headers", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        "Only needed when a proxy in front of Aurral asks for its own headers, such as Cloudflare Access service tokens.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = AurralColors.Subtle,
+                    )
+                    HeaderEditor(headers) { headers = it }
+                    ActionButton("Done", Icons.Check, { step = Step.Address }, emphasized = true)
                 }
                 Step.Password, Step.Code -> {
                     val boot = server?.second

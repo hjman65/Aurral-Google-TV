@@ -203,7 +203,10 @@ fun ActionCard(
     }
 }
 
-/** A titled row of cards that remembers which card had focus when the listener comes back to it. */
+/**
+ * A titled row of cards. Up and down land on the card directly above or below;
+ * the screen's focus memory, not the row, brings Back to the card last opened.
+ */
 @Composable
 fun Shelf(title: String, modifier: Modifier = Modifier, content: LazyListScope.() -> Unit) {
     Column(modifier.fillMaxWidth()) {
@@ -213,7 +216,7 @@ fun Shelf(title: String, modifier: Modifier = Modifier, content: LazyListScope.(
             modifier = Modifier.padding(start = ScreenPadding, bottom = 4.dp),
         )
         LazyRow(
-            modifier = Modifier.fillMaxWidth().focusRestorer(),
+            modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = ScreenPadding, vertical = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(22.dp),
             content = content,

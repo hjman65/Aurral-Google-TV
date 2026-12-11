@@ -64,7 +64,14 @@ private val typography = Typography(
 
 @Composable
 fun AurralTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = colors, typography = typography, content = content)
+    MaterialTheme(colorScheme = colors, typography = typography) {
+        // TV Material's default content colour is black, which leaves any Text
+        // without its own colour invisible on the dark background.
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.tv.material3.LocalContentColor provides AurralColors.Text,
+            content = content,
+        )
+    }
 }
 
 val LocalApp = staticCompositionLocalOf<AurralTvApp> { error("No app") }

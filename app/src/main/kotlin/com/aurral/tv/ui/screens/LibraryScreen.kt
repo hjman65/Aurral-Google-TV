@@ -143,7 +143,10 @@ private fun <T> LoadMoreWhenNear(list: Paged<T>, lastVisible: () -> Int) {
 @Composable
 private fun <T> PagedState(list: Paged<T>, empty: String, content: @Composable () -> Unit) {
     when {
-        list.items.isEmpty() && list.error != null -> ErrorView(list.error!!, onRetry = null)
+        list.items.isEmpty() && list.error != null -> {
+            val app = LocalApp.current
+            ErrorView(list.error!!, onRetry = { list.retry(app.scope) })
+        }
         list.items.isEmpty() && list.loading -> Loading()
         list.isEmptyAndDone -> EmptyView(empty)
         else -> content()
@@ -152,7 +155,7 @@ private fun <T> PagedState(list: Paged<T>, empty: String, content: @Composable (
 
 @Composable
 private fun AlbumGrid(sort: Sort, genre: String? = null) {
-    val list = paged<LibAlbum>("library/albums/${sort.sort}/${genre.orEmpty()}") { api, page ->
+    val list = paged<LibAlbum>("library/albums/${sort.sort}/${genre.orEmpty()}", keyOf = { it.id }) { api, page ->
         val result = api.library("albums", page = page, pageSize = 60, sort = sort.sort, direction = sort.direction, genre = genre)
         PageResult(result.albums, result.hasMore, result.total)
     }
@@ -175,7 +178,7 @@ private fun AlbumGrid(sort: Sort, genre: String? = null) {
 
 @Composable
 private fun ArtistGrid(sort: Sort) {
-    val list = paged<LibArtist>("library/artists/${sort.sort}") { api, page ->
+    val list = paged<LibArtist>("library/artists/${sort.sort}", keyOf = { it.id }) { api, page ->
         val result = api.library("artists", page = page, pageSize = 60, sort = sort.sort, direction = sort.direction)
         PageResult(result.artists, result.hasMore, result.total)
     }
@@ -199,8 +202,8 @@ private fun ArtistGrid(sort: Sort) {
 @Composable
 private fun SongList(sort: Sort) {
     val actions = rememberActions()
-    val list = paged<Track>("library/songs/${sort.sort}") { api, page ->
-        val result = api.library("tracks", page = page, pageSize = 100, sort = sort.sort, direction = sort.direction)
+    val list = paged<Track>("library/songs/${sort.sort}", keyOf = { it.key }) { api, page ->
+        val result = api.library("tracks", page = page, pageSize = 100, sort = sort.sort, direction = sort.direction, availableOnly = true)
         val albums = result.albums.associateBy { it.id }
         PageResult(result.tracks.map { track -> track.toTrack(albums[track.albums.firstOrNull()?.albumId]) }, result.hasMore, result.total)
     }

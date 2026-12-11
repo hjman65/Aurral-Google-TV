@@ -97,4 +97,44 @@ class ApiClientTest {
         assertEquals("true", url.queryParameter("favorite"))
         assertEquals("all", url.queryParameter("source"))
     }
+
+    @Test fun `proxy headers and token stay off a redirect to another host`() {
+        session = Session(base(), "secret", headers = mapOf("CF-Access-Client-Id" to "id"))
+        server.enqueue(MockResponse(code = 302, headers = okhttp3.Headers.headersOf("Location", other.url("/clip.mp3").toString())))
+        other.enqueue(MockResponse(body = "ok"))
+        http.newCall(Request.Builder().url(server.url("/api/playlists/stream/1")).build()).execute().close()
+        val first = server.takeRequest()
+        assertEquals("id", first.headers["CF-Access-Client-Id"])
+        assertEquals("Bearer secret", first.headers["Authorization"])
+        val second = other.takeRequest()
+        assertNull(second.headers["CF-Access-Client-Id"])
+        assertNull(second.headers["Authorization"])
+    }
+
+    @Test fun `loudness comes from a HEAD request's header`() = runTest {
+        server.enqueue(MockResponse(headers = okhttp3.Headers.headersOf("X-Aurral-Loudness", "-9.5")))
+        assertEquals(-9.5, AurralApi(http, base()).streamLoudness("/library/stream/1/2")!!, 0.001)
+        val request = server.takeRequest()
+        assertEquals("HEAD", request.method)
+        assertEquals("/api/library/stream/1/2", request.url.encodedPath)
+        server.enqueue(MockResponse(code = 404))
+        assertNull(AurralApi(http, base()).streamLoudness("/library/stream/1/3"))
+    }
+
+    @Test fun `a blank listening-history value clears that service`() = runTest {
+        server.enqueue(MockResponse(body = """{"listenbrainz":null,"koito":null}"""))
+        AurralApi(http, base()).updateListeningHistory(mapOf("listenbrainz" to "  "))
+        val body = server.takeRequest().body!!.utf8()
+        assertEquals("""{"listenbrainz":null}""", body)
+    }
+
+    @Test fun `a stored layout is completed like the server does`() {
+        val layout = normalizeDiscoverLayout(
+            listOf(DiscoverLayoutEntry("globalTop", false), DiscoverLayoutEntry("globalTop", true), DiscoverLayoutEntry("removed", true)),
+        )
+        assertEquals(DISCOVER_SECTION_IDS.size, layout.size)
+        assertEquals(DiscoverLayoutEntry("globalTop", false), layout.first())
+        assertTrue(layout.drop(1).all { it.enabled })
+        assertEquals(DISCOVER_SECTION_IDS, normalizeDiscoverLayout(null).map { it.id })
+    }
 }

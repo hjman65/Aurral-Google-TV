@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -249,6 +250,14 @@ private fun SeekBar() {
 @Composable
 private fun LyricsPanel(track: Track) {
     val player = LocalPlayer.current
+    // A TV dims and starts its screensaver when no key is pressed; lyrics are
+    // meant to be read, so the screen stays on while they show.
+    val keepOn = LocalApp.current.store.settings.collectAsState().value.keepScreenOnWithLyrics
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(keepOn) {
+        view.keepScreenOn = keepOn
+        onDispose { view.keepScreenOn = false }
+    }
     val lyrics = query("lyrics/${track.key}", staleMs = 60 * 60_000) { api -> LyricsResult(api.lyrics(track)) }
     val data = lyrics.data
     when {

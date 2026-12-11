@@ -14,7 +14,12 @@ It is a companion to [Aurral Pocket](https://github.com/dylfrancis/aurral-pocket
 - **Now Playing**: full-screen player with a progress bar you can seek, synced lyrics, an editable queue, repeat, shuffle-up-next and radio from the current song.
 - **Activity**: downloads in progress and history, refreshed every 10 seconds.
 - **Background playback** through a Media3 `MediaSession`, so the TV's system media controls, Google Assistant transport commands and the remote's media keys all work.
-- **Autoplay**: when the queue runs out, similar music from your Library keeps playing. You can turn this off in Settings.
+- **Settings** like Pocket's, for what applies on a TV:
+  - **Account**: your role and permissions, and changing your password.
+  - **Listening**: connect ListenBrainz or Koito for scrobbling, and set the listening history Aurral uses for recommendations.
+  - **Playback**: Autoplay (similar music from your Library when the queue runs out), stream quality (original, or MP3, AAC or Opus at a chosen bitrate on servers that convert), loudness levelling, and keeping the screen on while lyrics show.
+  - **Home screen**: which Discover rows Home shows, shared with the web app and Pocket.
+  - **Server**: Library scans (admins), and proxy headers.
 - **Play reporting** like Pocket: a song counts as played after half its length or 4 minutes, whichever comes first, as source `google-tv`. Now Playing is shown on the server.
 - **Format fallback**: ALAC, APE, WavPack, DSD and other formats Android can't decode are streamed as FLAC copies when the server offers them.
 
@@ -60,6 +65,8 @@ Without this file, a release build is signed with the debug key, which is fine f
 2. Sign in with your Aurral username and password. Typing is easier with the Google TV app on your phone, which acts as a keyboard.
 3. On servers with pairing turned on, you can enter a pairing code instead. Pairing is also the way to sign in to servers that only allow single sign-on (OIDC).
 
+If a proxy in front of Aurral needs its own headers, such as Cloudflare Access service tokens, add them with **Proxy headers** before connecting. They go only to that server, and never follow a redirect to another host.
+
 The session token is sent only to the server you signed in to. The app keeps it in its private storage.
 
 ## Using the remote
@@ -90,9 +97,7 @@ AURRAL_TEST_URL=192.168.1.20:3001 AURRAL_TEST_USER=… AURRAL_TEST_PASSWORD=… 
 ## Known limitations
 
 - Requests, flows, playlists and server settings are created and edited in Aurral's web app. The TV app plays them, refreshes flows, saves Browse playlists and requests albums or songs.
-- Servers behind an authenticating proxy that needs extra headers (such as Cloudflare Access service tokens) aren't supported yet.
 - Activity refreshes by polling rather than over Aurral's live socket.
-- Streams are the original files (or FLAC copies). Transcoding to a lower bitrate isn't offered.
 - English only.
 
 ## Credits

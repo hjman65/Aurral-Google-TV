@@ -13,7 +13,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import com.aurral.tv.core.DiscoverArtist
 import com.aurral.tv.core.LibAlbum
+import com.aurral.tv.core.normalizeDiscoverLayout
 import com.aurral.tv.core.artistImagePath
 import com.aurral.tv.core.toTrack
 import com.aurral.tv.data.query
@@ -51,6 +53,10 @@ fun HomeScreen() {
     val discover = query("discover", staleMs = 10 * 60_000) { it.discover() }
     val playlists = query("playlists") { api -> if (session.user?.canOpenPlaylists == false) null else api.playlists() }
     val browse = query("browse/featured", staleMs = 60 * 60_000) { it.browseShelf(featured = true) }
+    // The account's Discover layout, shared with the web app and Pocket, orders
+    // and hides the rows that come from it.
+    val layout = query("discover-layout", staleMs = 5 * 60_000) { it.discoverLayout() }
+    val sections = (layout.data ?: normalizeDiscoverLayout(null)).filter { it.enabled }.map { it.id }
 
     val greeting = when (LocalTime.now().hour) {
         in 5..11 -> "Good morning"
@@ -134,8 +140,6 @@ fun HomeScreen() {
         }
 
         albumShelf("played", "Recently played", played.data)
-        playlistShelf("made", "Made for you", madeForYou.data)
-        albumShelf("added", "Recently added", added.data)
 
         val yours = playlists.data
         if (yours != null && (yours.flows.isNotEmpty() || yours.staticPlaylists.isNotEmpty())) {
@@ -166,32 +170,14 @@ fun HomeScreen() {
         }
 
         val recommended = discover.data?.recommendations.orEmpty().filter { it.id != null }
-        if (recommended.isNotEmpty()) {
-            item("recommended") {
-                Shelf("Recommended for you") {
-                    items(recommended, key = { it.id!! }) { artist ->
-                        CatalogArtistCard(
-                            mbid = artist.id!!,
-                            name = artist.name,
-                            image = artist.image ?: artist.imageUrl ?: artistImagePath(artist.id!!),
-                            subtitle = artist.sourceArtist?.let { "Like $it" },
-                            focusKey = "rec:${artist.id}",
-                        )
-                    }
-                }
-            }
-        }
-
-        playlistShelf("browse", "Playlists to explore", browse.data?.forYou)
-
         val popular = discover.data?.globalTop.orEmpty().filter { it.id != null }
-        if (popular.isNotEmpty()) {
-            item("popular") {
-                Shelf("Popular now") {
-                    items(popular, key = { it.id!! }) { artist ->
-                        CatalogArtistCard(artist.id!!, artist.name, artist.image ?: artist.imageUrl, null, "pop:${artist.id}")
-                    }
-                }
+        sections.forEach { section ->
+            when (section) {
+                "recentlyAdded" -> albumShelf("added", "Recently added", added.data)
+                "madeForYou" -> playlistShelf("made", "Made for you", madeForYou.data)
+                "playlists" -> playlistShelf("browse", "Playlists to explore", browse.data?.forYou)
+                "recommended" -> recommendedShelf(recommended)
+                "globalTop" -> popularShelf(popular)
             }
         }
 
@@ -203,6 +189,34 @@ fun HomeScreen() {
                     color = AurralColors.Subtle,
                     modifier = Modifier.padding(horizontal = ScreenPadding),
                 )
+            }
+        }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.recommendedShelf(recommended: List<DiscoverArtist>) {
+    if (recommended.isEmpty()) return
+    item("recommended") {
+        Shelf("Recommended for you") {
+            items(recommended, key = { it.id!! }) { artist ->
+                CatalogArtistCard(
+                    mbid = artist.id!!,
+                    name = artist.name,
+                    image = artist.image ?: artist.imageUrl ?: artistImagePath(artist.id!!),
+                    subtitle = artist.sourceArtist?.let { "Like $it" },
+                    focusKey = "rec:${artist.id}",
+                )
+            }
+        }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.popularShelf(popular: List<DiscoverArtist>) {
+    if (popular.isEmpty()) return
+    item("popular") {
+        Shelf("Popular now") {
+            items(popular, key = { it.id!! }) { artist ->
+                CatalogArtistCard(artist.id!!, artist.name, artist.image ?: artist.imageUrl, null, "pop:${artist.id}")
             }
         }
     }

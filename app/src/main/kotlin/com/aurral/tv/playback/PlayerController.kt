@@ -107,8 +107,8 @@ class PlayerController(private val context: Context) : Player.Listener {
     private fun items(tracks: List<Track>, fromRadio: Boolean = false): List<MediaItem> {
         val app = context.aurralApp
         val api = app.api.value
-        val flac = app.store.session.value?.hasFeature("streamFlac") == true
-        return tracks.filter { it.isPlayable }.map { MediaItems.build(it, api, flac, fromRadio = fromRadio) }
+        val options = MediaItems.options(app)
+        return tracks.filter { it.isPlayable }.map { MediaItems.build(it, api, options, fromRadio = fromRadio) }
     }
 
     /**
