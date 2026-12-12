@@ -1,6 +1,19 @@
 package com.aurral.tv.ui.screens
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.remember
+import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import com.aurral.tv.ui.components.RailWidth
+import coil3.compose.AsyncImage
+import com.aurral.tv.playback.artworkUrl
+import com.aurral.tv.ui.LocalApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -77,39 +90,51 @@ fun ArtistScreen(route: Route.Artist) {
     val other = discography - studio.toSet()
     val bio = details?.data?.let { it.bio ?: it.overview }?.takeIf { it.isNotBlank() }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp)) {
+    // The list reaches under the side menu's strip, so the banner can run to the
+    // screen's edge; everything else keeps its place through the start padding.
+    LazyColumn(Modifier.fillMaxSize().underRail(), contentPadding = PaddingValues(start = RailWidth, bottom = 48.dp)) {
         item("header") {
-            DetailHeader(
-                artwork = lib?.artist?.coverUrl ?: mbid?.let { artistImagePath(it) },
-                eyebrow = "Artist",
-                title = name,
-                subtitle = details?.data?.genres?.take(3)?.joinToString(", ")?.replaceFirstChar { it.uppercase() },
-                round = true,
-                detail = bio?.let { if (inLibrary) "${albumCount(albums.size)} in your Library · $it" else it }
-                    ?: if (inLibrary) "${albumCount(albums.size)} in your Library" else "Not in your Library",
-            ) {
-                if (inLibrary && libraryId != null) {
-                    val load: suspend (com.aurral.tv.core.AurralApi) -> List<com.aurral.tv.core.Track> = { api ->
-                        api.artistQueue(mbid ?: libraryId).map { it.toTrack() }
+            val artwork = lib?.artist?.coverUrl ?: mbid?.let { artistImagePath(it) }
+            Box {
+                ArtistBanner(artwork, Modifier.matchParentSize().layout { measurable, constraints ->
+                    // Back out over the list's start padding, to the screen's edge.
+                    val rail = RailWidth.roundToPx()
+                    val placeable = measurable.measure(Constraints.fixed(constraints.maxWidth + rail, constraints.maxHeight))
+                    layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(-rail, 0) }
+                })
+                DetailHeader(
+                    artwork = artwork,
+                    modifier = Modifier.padding(top = 36.dp),
+                    eyebrow = "Artist",
+                    title = name,
+                    subtitle = details?.data?.genres?.take(3)?.joinToString(", ")?.replaceFirstChar { it.uppercase() },
+                    round = true,
+                    detail = bio?.let { if (inLibrary) "${albumCount(albums.size)} in your Library · $it" else it }
+                        ?: if (inLibrary) "${albumCount(albums.size)} in your Library" else "Not in your Library",
+                ) {
+                    if (inLibrary && libraryId != null) {
+                        val load: suspend (com.aurral.tv.core.AurralApi) -> List<com.aurral.tv.core.Track> = { api ->
+                            api.artistQueue(mbid ?: libraryId).map { it.toTrack() }
+                        }
+                        ActionButton("Play", Icons.Play, { actions.playLoaded(load = load) }, emphasized = true, focusKey = "artist:play", primary = true)
+                        ActionButton("Shuffle", Icons.Shuffle, { actions.playLoaded(shuffle = true, load = load) }, focusKey = "artist:shuffle")
+                        ActionButton("Radio", Icons.Radio, {
+                            actions.radio(name, artists = listOf(RadioArtist(libraryId, mbid, name)))
+                        }, focusKey = "artist:radio")
+                    } else {
+                        val clips = popular?.data.orEmpty()
+                        ActionButton("Play top songs", Icons.Play, { actions.play(clips) }, enabled = clips.isNotEmpty(), emphasized = true, focusKey = "artist:previews", primary = true)
                     }
-                    ActionButton("Play", Icons.Play, { actions.playLoaded(load = load) }, emphasized = true, focusKey = "artist:play", primary = true)
-                    ActionButton("Shuffle", Icons.Shuffle, { actions.playLoaded(shuffle = true, load = load) }, focusKey = "artist:shuffle")
-                    ActionButton("Radio", Icons.Radio, {
-                        actions.radio(name, artists = listOf(RadioArtist(libraryId, mbid, name)))
-                    }, focusKey = "artist:radio")
-                } else {
-                    val clips = popular?.data.orEmpty()
-                    ActionButton("Play top songs", Icons.Play, { actions.play(clips) }, enabled = clips.isNotEmpty(), emphasized = true, focusKey = "artist:previews", primary = true)
-                }
-                if (favoriteId != null) {
-                    val starred = favoriteId in favorites
-                    ActionButton(
-                        null,
-                        if (starred) Icons.Favorite else Icons.FavoriteBorder,
-                        { actions.toggleFavorite(favoriteId, name) },
-                        focusKey = "artist:favorite",
-                        tint = if (starred) AurralColors.Brand else null,
-                    )
+                    if (favoriteId != null) {
+                        val starred = favoriteId in favorites
+                        ActionButton(
+                            null,
+                            if (starred) Icons.Favorite else Icons.FavoriteBorder,
+                            { actions.toggleFavorite(favoriteId, name) },
+                            focusKey = "artist:favorite",
+                            tint = if (starred) AurralColors.Brand else null,
+                        )
+                    }
                 }
             }
         }
@@ -174,3 +199,52 @@ private fun ReleaseShelf(title: String, releases: List<ReleaseGroup>, artistName
 }
 
 private fun albumCount(count: Int) = if (count == 1) "1 album" else "$count albums"
+
+/**
+ * The artist's photo stretched across the top of the page behind the header,
+ * dimmed so the text stays readable, and fading into the page before the
+ * songs start. Android 11 and older can't blur, so it is dimmed instead.
+ */
+@Composable
+private fun ArtistBanner(artwork: String?, modifier: Modifier = Modifier) {
+    val api = LocalApi.current
+    val url = remember(artwork) { artworkUrl(api, artwork, 1280) } ?: return
+    Box(modifier) {
+        AsyncImage(
+            model = url,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            alignment = BiasAlignment(0f, -0.4f),
+            modifier = Modifier.fillMaxSize().alpha(0.5f),
+        )
+        // Darker on the left, behind the photo and title, and fading to the page at the bottom.
+        Box(
+            Modifier.fillMaxSize().background(
+                // Nearly the page colour at the screen's edge, under the menu icons, easing
+                // off behind the photo and title and almost clear on the right.
+                Brush.horizontalGradient(
+                    0f to AurralColors.Background.copy(alpha = 0.92f),
+                    0.1f to AurralColors.Background.copy(alpha = 0.72f),
+                    0.5f to AurralColors.Background.copy(alpha = 0.35f),
+                    1f to AurralColors.Background.copy(alpha = 0.1f),
+                ),
+            ),
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0f to AurralColors.Background.copy(alpha = 0.15f),
+                    0.55f to AurralColors.Background.copy(alpha = 0.45f),
+                    1f to AurralColors.Background,
+                ),
+            ),
+        )
+    }
+}
+
+/** Widens a screen to the left by the side menu's strip, so it can draw under it. */
+private fun Modifier.underRail(): Modifier = layout { measurable, constraints ->
+    val rail = RailWidth.roundToPx()
+    val placeable = measurable.measure(constraints.copy(minWidth = constraints.minWidth + rail, maxWidth = constraints.maxWidth + rail))
+    layout(constraints.maxWidth, placeable.height) { placeable.place(-rail, 0) }
+}

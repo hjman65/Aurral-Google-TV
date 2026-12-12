@@ -32,6 +32,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -68,6 +73,9 @@ import com.aurral.tv.ui.LocalPlayer
 
 /** Horizontal room the screens keep from the TV's edges. */
 val ScreenPadding = 48.dp
+
+/** The side menu's strip when it is closed; screens start this far in. */
+val RailWidth = 80.dp
 
 /** Artwork that falls back to an icon on a dark gradient while it loads or when there is none. */
 @Composable
@@ -220,6 +228,9 @@ fun ActionCard(
  */
 @Composable
 fun Shelf(title: String, modifier: Modifier = Modifier, content: LazyListScope.() -> Unit) {
+    // Coming into a shelf from above or below lands on its first card, not on
+    // whichever card happens to sit nearest; coming back lands where you were.
+    val first = remember { FocusRequester() }
     Column(modifier.fillMaxWidth()) {
         Text(
             title,
@@ -227,11 +238,37 @@ fun Shelf(title: String, modifier: Modifier = Modifier, content: LazyListScope.(
             modifier = Modifier.padding(start = ScreenPadding, bottom = 4.dp),
         )
         LazyRow(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().focusRestorer(first),
             contentPadding = PaddingValues(horizontal = ScreenPadding, vertical = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(22.dp),
-            content = content,
+            content = { FirstItemScope(this, first).content() },
         )
+    }
+}
+
+/** Passes a shelf's items through, wrapping the very first in a group [first] can focus. */
+private class FirstItemScope(private val scope: LazyListScope, private val first: FocusRequester) : LazyListScope by scope {
+    private var claimed = false
+
+    private fun claim(): Boolean = !claimed.also { claimed = true }
+
+    override fun item(key: Any?, contentType: Any?, content: @Composable LazyItemScope.() -> Unit) {
+        if (!claim()) return scope.item(key, contentType, content)
+        val target = first
+        scope.item(key, contentType) { Box(Modifier.focusRequester(target).focusGroup()) { content() } }
+    }
+
+    override fun items(
+        count: Int,
+        key: ((index: Int) -> Any)?,
+        contentType: (index: Int) -> Any?,
+        itemContent: @Composable LazyItemScope.(index: Int) -> Unit,
+    ) {
+        if (count == 0 || !claim()) return scope.items(count, key, contentType, itemContent)
+        val target = first
+        scope.items(count, key, contentType) { index ->
+            if (index == 0) Box(Modifier.focusRequester(target).focusGroup()) { itemContent(index) } else itemContent(index)
+        }
     }
 }
 

@@ -70,6 +70,7 @@ import com.aurral.tv.ui.components.MenuHost
 import com.aurral.tv.ui.components.MotionIn
 import com.aurral.tv.ui.components.ToastHost
 import com.aurral.tv.ui.components.UpdateNotice
+import com.aurral.tv.ui.components.RailWidth
 import com.aurral.tv.ui.nav.Navigator
 import com.aurral.tv.ui.nav.Route
 import com.aurral.tv.ui.nav.rememberNavigator
@@ -256,7 +257,7 @@ private fun AppShell(nav: Navigator, player: PlayerController) {
             }
         },
     ) {
-        Box(Modifier.fillMaxSize().padding(start = if (fullScreen) 0.dp else 80.dp)) { content() }
+        Box(Modifier.fillMaxSize().padding(start = if (fullScreen) 0.dp else RailWidth)) { content() }
     }
 }
 

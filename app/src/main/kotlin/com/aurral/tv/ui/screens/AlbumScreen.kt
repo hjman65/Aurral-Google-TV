@@ -1,5 +1,11 @@
 package com.aurral.tv.ui.screens
 
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.focus.onFocusChanged
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,7 +75,19 @@ fun DetailHeader(
     detail: String? = null,
     buttons: @Composable RowScope.() -> Unit,
 ) {
-    Row(modifier.fillMaxWidth().padding(horizontal = ScreenPadding, vertical = 28.dp), verticalAlignment = Alignment.Bottom) {
+    // Android TV scrolls a list so the focused button sits a third of the way down,
+    // which pushed the top of the header off the screen. When focus arrives here,
+    // the whole header is brought into view instead, which scrolls back to the top.
+    val keepInView = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    Row(
+        modifier
+            .bringIntoViewRequester(keepInView)
+            .onFocusChanged { if (it.hasFocus) scope.launch { delay(60); keepInView.bringIntoView() } }
+            .fillMaxWidth()
+            .padding(horizontal = ScreenPadding, vertical = 28.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
         Artwork(
             artwork,
             Modifier.size(artSize),
