@@ -1,9 +1,13 @@
 package com.aurral.tv.ui.screens
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -12,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -34,25 +39,26 @@ import com.aurral.tv.ui.nav.Route
 import com.aurral.tv.ui.rememberActions
 import kotlinx.coroutines.delay
 
+/** Ways to find new music: the user's flows first, then Browse playlists by category. Made for you lives on Home. */
 @Composable
-fun PlaylistsScreen() {
+fun DiscoverScreen() {
     val nav = LocalNavigator.current
     val api = LocalApi.current
-    val mine = query("playlists/status", staleMs = 15_000) { it.playlists() }
-    val madeForYou = query("browse/made-for-you", staleMs = 10 * 60_000) { it.madeForYou() }
+    val canOpenPlaylists = LocalSession.current.user?.canOpenPlaylists != false
+    val mine = query("playlists/status", staleMs = 15_000) { if (canOpenPlaylists) it.playlists() else null }
     val browse = query("browse/shelf", staleMs = 10 * 60_000) { it.browseShelf() }
 
     val status = mine.data
-    if (status == null && browse.data == null) {
-        val error = mine.error ?: browse.error
-        return if (error != null && !mine.loading && !browse.loading) ErrorView(error, { mine.refresh(); browse.refresh() }) else Loading()
-    }
     val flows = status?.flows.orEmpty()
-    val playlists = status?.staticPlaylists.orEmpty()
+    val categories = browse.data?.categories.orEmpty().filter { it.playlists.isNotEmpty() }
+    if (flows.isEmpty() && browse.data == null) {
+        val error = browse.error ?: mine.error
+        return if (error != null && !browse.loading && !mine.loading) ErrorView(error, { mine.refresh(); browse.refresh() }) else Loading()
+    }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 28.dp, bottom = 48.dp)) {
         item("title") {
-            Text("Playlists", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp))
+            Text("Discover", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp))
         }
         if (flows.isNotEmpty()) {
             item("flows") {
@@ -75,44 +81,58 @@ fun PlaylistsScreen() {
                 }
             }
         }
-        if (playlists.isNotEmpty()) {
-            item("static") {
-                Shelf("Your playlists") {
-                    items(playlists, key = { it.id }) { playlist ->
-                        MediaCard(
-                            title = playlist.name,
-                            subtitle = listOfNotNull(songCount(playlist.trackCount), playlist.ownerUsername).joinToString(" · "),
-                            artwork = api.flowArtworkPath(playlist.id, playlist.artworkRevision),
-                            placeholder = Icons.Playlists,
-                            onClick = { nav.push(Route.Playlist(playlist.id, playlist.name, isFlow = false)) },
-                            focusKey = "pl:static:${playlist.id}",
-                            primary = flows.isEmpty() && playlist == playlists.first(),
+        val browseError = browse.error
+        if (browse.data == null && browseError != null && !browse.loading) {
+            item("browse-error") { ErrorView(browseError, browse::refresh, Modifier.padding(vertical = 24.dp)) }
+        } else if (browse.data != null && categories.isEmpty() && flows.isEmpty()) {
+            item("none") {
+                EmptyView("Nothing to discover yet", "Make a flow in Aurral's web app, or check back once Aurral can reach its sources.", Modifier.padding(vertical = 24.dp))
+            }
+        }
+        categories.forEachIndexed { index, category ->
+            item("cat:${category.id}") {
+                Shelf(category.name) {
+                    items(category.playlists, key = { "${it.provider}:${it.id}" }) {
+                        BrowsePlaylistCard(
+                            it,
+                            "pl:cat:${category.id}:${it.provider}:${it.id}",
+                            primary = flows.isEmpty() && index == 0 && it == category.playlists.first(),
                         )
                     }
                 }
             }
         }
-        if (status != null && flows.isEmpty() && playlists.isEmpty()) {
-            item("none") {
-                EmptyView("No playlists yet", "Make flows and playlists in Aurral's web app, or save one from below.", Modifier.padding(vertical = 24.dp))
-            }
-        }
-        val forYou = (madeForYou.data?.all.orEmpty() + browse.data?.forYou.orEmpty()).distinctBy { "${it.provider}:${it.id}" }
-        if (forYou.isNotEmpty()) {
-            item("foryou") {
-                Shelf("Made for you") {
-                    items(forYou, key = { "${it.provider}:${it.id}" }) { BrowsePlaylistCard(it, "pl:foryou:${it.provider}:${it.id}") }
-                }
-            }
-        }
-        browse.data?.categories.orEmpty().filter { it.playlists.isNotEmpty() }.forEach { category ->
-            item("cat:${category.id}") {
-                Shelf(category.name) {
-                    items(category.playlists, key = { "${it.provider}:${it.id}" }) {
-                        BrowsePlaylistCard(it, "pl:cat:${category.id}:${it.provider}:${it.id}")
-                    }
-                }
-            }
+    }
+}
+
+/** The playlists the user keeps and adds songs to, as the Library's Playlists tab. Flows are on Discover. */
+@Composable
+internal fun PlaylistGrid() {
+    val nav = LocalNavigator.current
+    val api = LocalApi.current
+    val mine = query("playlists/status", staleMs = 15_000) { it.playlists() }
+    val status = mine.data ?: return if (mine.error != null && !mine.loading) ErrorView(mine.error!!, mine::refresh) else Loading()
+    val playlists = status.staticPlaylists
+    if (playlists.isEmpty()) {
+        return EmptyView("No playlists yet", "Make playlists in Aurral's web app, or save one from Discover.")
+    }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(170.dp),
+        contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 12.dp, bottom = 48.dp),
+        horizontalArrangement = Arrangement.spacedBy(24.dp),
+        verticalArrangement = Arrangement.spacedBy(26.dp),
+    ) {
+        itemsIndexed(playlists, key = { _, playlist -> playlist.id }) { index, playlist ->
+            MediaCard(
+                title = playlist.name,
+                subtitle = listOfNotNull(songCount(playlist.trackCount), playlist.ownerUsername).joinToString(" · "),
+                artwork = api.flowArtworkPath(playlist.id, playlist.artworkRevision),
+                width = Dp.Unspecified,
+                placeholder = Icons.Playlists,
+                onClick = { nav.push(Route.Playlist(playlist.id, playlist.name, isFlow = false)) },
+                focusKey = "pl:static:${playlist.id}",
+                primary = index == 0,
+            )
         }
     }
 }

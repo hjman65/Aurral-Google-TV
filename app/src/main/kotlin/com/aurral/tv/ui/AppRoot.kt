@@ -82,7 +82,7 @@ import com.aurral.tv.ui.screens.HomeScreen
 import com.aurral.tv.ui.screens.LibraryScreen
 import com.aurral.tv.ui.screens.NowPlayingScreen
 import com.aurral.tv.ui.screens.PlaylistScreen
-import com.aurral.tv.ui.screens.PlaylistsScreen
+import com.aurral.tv.ui.screens.DiscoverScreen
 import com.aurral.tv.ui.screens.SearchScreen
 import com.aurral.tv.ui.screens.SettingsPageScreen
 import com.aurral.tv.ui.screens.SettingsScreen
@@ -137,13 +137,12 @@ private data class Section(val route: Route, val label: String, val icon: ImageV
 
 @Composable
 private fun AppShell(nav: Navigator, player: PlayerController) {
-    val session = LocalSession.current
-    val sections = remember(session.user?.canOpenPlaylists) {
+    val sections = remember {
         listOfNotNull(
             Section(Route.Search, "Search", Icons.Search),
             Section(Route.Home, "Home", Icons.Home),
             Section(Route.Library, "Library", Icons.Library),
-            Section(Route.Playlists, "Playlists", Icons.Playlists).takeIf { session.user?.canOpenPlaylists != false },
+            Section(Route.Discover, "Discover", Icons.Discover),
             Section(Route.Activity, "Activity", Icons.Activity),
             Section(Route.Settings, "Settings", Icons.Settings),
         )
@@ -298,7 +297,7 @@ private fun Screen(route: Route) {
         Route.Home -> HomeScreen()
         Route.Search -> SearchScreen()
         Route.Library -> LibraryScreen()
-        Route.Playlists -> PlaylistsScreen()
+        Route.Discover -> DiscoverScreen()
         Route.Activity -> ActivityScreen()
         Route.Settings -> SettingsScreen()
         Route.NowPlaying -> NowPlayingScreen()

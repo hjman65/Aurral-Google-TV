@@ -29,6 +29,10 @@ object Icons {
         "playlists",
         "M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z",
     )
+    val Discover = icon(
+        "discover",
+        "M12 10.9c-.61 0-1.1.49-1.1 1.1s.49 1.1 1.1 1.1c.61 0 1.1-.49 1.1-1.1s-.49-1.1-1.1-1.1zM12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm2.19 12.19L6 18l3.81-8.19L18 6l-3.81 8.19z",
+    )
     val Activity = icon("activity", "M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z")
     val Settings = icon(
         "settings",

@@ -25,11 +25,11 @@ It is a companion to [Aurral Pocket](https://github.com/dylfrancis/aurral-pocket
 
 ## Features
 
-- **Home**: resume the queue saved by any device, Your Radio, Shuffle Library, recently played and recently added albums, Made for you, your flows and playlists, recommended artists, and playlists to explore.
-- **Library**: albums, artists, songs, genres and favorites, in grids that load as you scroll. Albums, artists and songs can be filtered to favorites and by status (monitored, not monitored, missing tracks) and sorted by name, artist, date added, last played, play count or release date; each tab keeps its choice between launches.
+- **Home**: resume the queue saved by any device, Your Radio, Shuffle Library, recently played and recently added albums, Made for you (daily mixes and discovery playlists), your flows and playlists, recommended artists, and playlists to explore.
+- **Library**: albums, artists, songs, playlists, genres and favorites, in grids that load as you scroll. Albums, artists and songs can be filtered to favorites and by status (monitored, not monitored, missing tracks) and sorted by name, artist, date added, last played, play count or release date; each tab keeps its choice between launches.
 - **Album and artist pages**: play, shuffle, radio and favorite. For music that isn't in your Library you get the full discography, popular-song previews and similar artists, and you can request an album (if your account is allowed).
 - **Search**: your Library first, then everything Aurral's metadata service can find.
-- **Playlists**: flows (you can refresh one now), static playlists, and Browse playlists, which you can save to your Library.
+- **Discover**: your flows at the top (you can refresh one now), then Browse playlists by category, which you can play or save to your Library. Playlists you keep yourself are under Library → Playlists.
 - **Now Playing**: full-screen player with a progress bar you can seek, repeat, shuffle (on and off), favorite and radio from the current song. Lyrics and the queue open beside the player. Synced lyrics follow the song; you can scroll through them and jump the song to any line. The menu is hidden here and opens with **Left**.
 - **Activity**: downloads in progress and history, refreshed every 10 seconds.
 - **Background playback** through a Media3 `MediaSession`, so the TV's system media controls, Google Assistant transport commands and the remote's media keys all work.

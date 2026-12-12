@@ -15,7 +15,7 @@ sealed interface Route {
     @Serializable data object Home : Route
     @Serializable data object Search : Route
     @Serializable data object Library : Route
-    @Serializable data object Playlists : Route
+    @Serializable data object Discover : Route
     @Serializable data object Activity : Route
     @Serializable data object Settings : Route
     @Serializable data object NowPlaying : Route
@@ -50,7 +50,7 @@ sealed interface Route {
 
 val Route.isTopLevel: Boolean
     get() = this is Route.Home || this is Route.Search || this is Route.Library ||
-        this is Route.Playlists || this is Route.Activity || this is Route.Settings
+        this is Route.Discover || this is Route.Activity || this is Route.Settings
 
 /** A back stack: the remote's Back button walks it, the side menu resets it. */
 @Stable

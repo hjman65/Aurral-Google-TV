@@ -59,6 +59,8 @@ fun HomeScreen() {
     val played = query("albums/played") { api -> api.library("albums", pageSize = 24, sort = "played", direction = "asc").albums }
     val added = query("albums/newest") { api -> api.library("albums", pageSize = 24, sort = "newest", direction = "asc").albums }
     val madeForYou = query("made-for-you", staleMs = 10 * 60_000) { it.madeForYou().all }
+    // Daily mixes also come with the full Browse shelf; Made for you shows both.
+    val forYou = query("browse/shelf", staleMs = 10 * 60_000) { it.browseShelf() }
     val discover = query("discover", staleMs = 10 * 60_000) { it.discover() }
     val playlists = query("playlists") { api -> if (session.user?.canOpenPlaylists == false) null else api.playlists() }
     val browse = query("browse/featured", staleMs = 60 * 60_000) { it.browseShelf(featured = true) }
@@ -181,11 +183,14 @@ fun HomeScreen() {
 
         val recommended = discover.data?.recommendations.orEmpty().filter { it.id != null }
         val popular = discover.data?.globalTop.orEmpty().filter { it.id != null }
+        val mixes = (madeForYou.data.orEmpty() + forYou.data?.forYou.orEmpty()).distinctBy { "${it.provider}:${it.id}" }
+            .takeIf { madeForYou.data != null || forYou.data != null }
+        val mixKeys = mixes.orEmpty().map { "${it.provider}:${it.id}" }.toSet()
         sections.forEach { section ->
             when (section) {
                 "recentlyAdded" -> albumShelf("added", "Recently added", added.data)
-                "madeForYou" -> playlistShelf("made", "Made for you", madeForYou.data)
-                "playlists" -> playlistShelf("browse", "Playlists to explore", browse.data?.forYou)
+                "madeForYou" -> playlistShelf("made", "Made for you", mixes)
+                "playlists" -> playlistShelf("browse", "Playlists to explore", browse.data?.forYou?.filterNot { mixKeys.contains("${it.provider}:${it.id}") })
                 "recommended" -> recommendedShelf(recommended)
                 "globalTop" -> popularShelf(popular)
             }

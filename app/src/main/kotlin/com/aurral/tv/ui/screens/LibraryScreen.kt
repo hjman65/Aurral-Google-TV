@@ -50,6 +50,7 @@ import com.aurral.tv.data.PageResult
 import com.aurral.tv.data.Paged
 import com.aurral.tv.data.paged
 import com.aurral.tv.data.query
+import com.aurral.tv.ui.LocalSession
 import com.aurral.tv.ui.AurralColors
 import com.aurral.tv.ui.Icons
 import com.aurral.tv.ui.LocalApp
@@ -101,7 +102,7 @@ private data class ListFilter(val favorites: Boolean, val status: Status, val so
     val isDefault get() = !favorites && status.value == null
 }
 
-private val tabs = listOf("Albums", "Artists", "Songs", "Genres", "Favorites")
+private const val TAB_PLAYLISTS = "Playlists"
 
 /** The filter and sort picked on one tab, kept while the app runs. */
 private class FilterState(val noun: String, val sortChoices: List<Sort>, private val store: AppStore) {
@@ -127,7 +128,13 @@ private class FilterState(val noun: String, val sortChoices: List<Sort>, private
 
 @Composable
 fun LibraryScreen() {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    // Playlists shows only to accounts allowed to open them.
+    val canOpenPlaylists = LocalSession.current.user?.canOpenPlaylists != false
+    val tabs = remember(canOpenPlaylists) {
+        listOfNotNull("Albums", "Artists", "Songs", TAB_PLAYLISTS.takeIf { canOpenPlaylists }, "Genres", "Favorites")
+    }
+    var tabName by rememberSaveable { mutableStateOf(tabs.first()) }
+    val tab = tabs.indexOf(tabName).coerceAtLeast(0)
     // Each tab's filter and order are kept between launches.
     val store = LocalApp.current.store
     val albums = remember { FilterState("albums", sorts, store) }
@@ -141,8 +148,8 @@ fun LibraryScreen() {
                 tabs.forEachIndexed { index, label ->
                     Tab(
                         selected = tab == index,
-                        onFocus = { tab = index },
-                        modifier = Modifier.rememberFocus("tab:$index", primary = index == tab),
+                        onFocus = { tabName = label },
+                        modifier = Modifier.rememberFocus("tab:$label", primary = index == tab),
                     ) {
                         Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                     }
@@ -157,16 +164,17 @@ fun LibraryScreen() {
         Column(Modifier.fillMaxSize().motionIn(tab, offset = 40.dp * direction)) {
             // Albums and Artists have no Play row, so their filters sit under the
             // tabs; Songs puts them under Play and Shuffle.
-            when (tab) {
-                0 -> FilterBar(albums)
-                1 -> FilterBar(artists)
+            when (tabs[tab]) {
+                "Albums" -> FilterBar(albums)
+                "Artists" -> FilterBar(artists)
             }
             Box(Modifier.fillMaxSize()) {
-                when (tab) {
-                    0 -> AlbumGrid(albums.filter)
-                    1 -> ArtistGrid(artists.filter)
-                    2 -> SongList(songs.filter) { FilterBar(songs, Modifier.padding(top = 10.dp)) }
-                    3 -> GenreGrid()
+                when (tabs[tab]) {
+                    "Albums" -> AlbumGrid(albums.filter)
+                    "Artists" -> ArtistGrid(artists.filter)
+                    "Songs" -> SongList(songs.filter) { FilterBar(songs, Modifier.padding(top = 10.dp)) }
+                    TAB_PLAYLISTS -> PlaylistGrid()
+                    "Genres" -> GenreGrid()
                     else -> FavoritesView()
                 }
             }
