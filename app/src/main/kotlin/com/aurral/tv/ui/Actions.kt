@@ -121,6 +121,7 @@ class Actions(
     }
 
     /** A song's file and how it streams to this TV. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun about(track: Track) {
         val options = MediaItems.options(app)
         val playing = player.current?.key == track.key
