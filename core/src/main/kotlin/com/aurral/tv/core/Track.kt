@@ -24,6 +24,8 @@ data class Track(
     val durationMs: Long? = null,
     /** The file's extension or codec, such as `flac` or `m4a`. */
     val format: String? = null,
+    /** The file's bitrate, when Aurral has read it from a Library file. */
+    val bitrateKbps: Int? = null,
     val artistMbid: String? = null,
     val albumMbid: String? = null,
     val trackMbid: String? = null,
@@ -78,6 +80,8 @@ fun LibTrack.toTrack(album: LibAlbum? = null, albumId: String? = album?.id ?: st
         // An .m4a can hold AAC or ALAC, and only the codec tells the player
         // whether it needs Aurral's FLAC copy.
         format = file?.quality?.format?.lowercase()?.takeIf { it == "alac" } ?: file?.format ?: file?.quality?.format?.lowercase(),
+        // Aurral reports bits per second.
+        bitrateKbps = file?.quality?.bitrate?.takeIf { it > 0 }?.let { Math.round(it / 1000).toInt() },
         artistMbid = artistMbid,
         albumMbid = album?.releaseGroupMbid,
         trackMbid = mbid,

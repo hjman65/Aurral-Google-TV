@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.graphics.vector.PathNode
 import androidx.compose.ui.unit.dp
 
 /**
@@ -13,7 +14,7 @@ import androidx.compose.ui.unit.dp
 object Icons {
     private fun icon(name: String, vararg paths: String): ImageVector =
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
-            paths.forEach { addPath(addPathNodes(it), fill = SolidColor(Color.White)) }
+            paths.forEach { addPath(absoluteMovesAfterClose(addPathNodes(it)), fill = SolidColor(Color.White)) }
         }.build()
 
     val Home = icon("home", "M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z")
@@ -101,4 +102,44 @@ object Icons {
         "close",
         "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z",
     )
+}
+
+/**
+ * A relative move after a close starts from the closed shape's first point,
+ * but Android 12 and older start it from the shape's last point, which draws
+ * a shape like the previous icon's triangle in the wrong place. Turning those
+ * moves into absolute ones draws the same on every version.
+ */
+internal fun absoluteMovesAfterClose(nodes: List<PathNode>): List<PathNode> {
+    var x = 0f
+    var y = 0f
+    var startX = 0f
+    var startY = 0f
+    var closed = false
+    return nodes.map { node ->
+        val out = if (closed && node is PathNode.RelativeMoveTo) PathNode.MoveTo(x + node.dx, y + node.dy) else node
+        closed = false
+        when (out) {
+            is PathNode.MoveTo -> { x = out.x; y = out.y; startX = x; startY = y }
+            is PathNode.RelativeMoveTo -> { x += out.dx; y += out.dy; startX = x; startY = y }
+            is PathNode.LineTo -> { x = out.x; y = out.y }
+            is PathNode.RelativeLineTo -> { x += out.dx; y += out.dy }
+            is PathNode.HorizontalTo -> x = out.x
+            is PathNode.RelativeHorizontalTo -> x += out.dx
+            is PathNode.VerticalTo -> y = out.y
+            is PathNode.RelativeVerticalTo -> y += out.dy
+            is PathNode.CurveTo -> { x = out.x3; y = out.y3 }
+            is PathNode.RelativeCurveTo -> { x += out.dx3; y += out.dy3 }
+            is PathNode.ReflectiveCurveTo -> { x = out.x2; y = out.y2 }
+            is PathNode.RelativeReflectiveCurveTo -> { x += out.dx2; y += out.dy2 }
+            is PathNode.QuadTo -> { x = out.x2; y = out.y2 }
+            is PathNode.RelativeQuadTo -> { x += out.dx2; y += out.dy2 }
+            is PathNode.ReflectiveQuadTo -> { x = out.x; y = out.y }
+            is PathNode.RelativeReflectiveQuadTo -> { x += out.dx; y += out.dy }
+            is PathNode.ArcTo -> { x = out.arcStartX; y = out.arcStartY }
+            is PathNode.RelativeArcTo -> { x += out.arcStartDx; y += out.arcStartDy }
+            PathNode.Close -> { x = startX; y = startY; closed = true }
+        }
+        out
+    }
 }

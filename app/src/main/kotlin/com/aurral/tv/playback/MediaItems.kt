@@ -54,6 +54,31 @@ object MediaItems {
     /** The routes Aurral transcodes: Library and playlist streams. */
     private val TRANSCODABLE = Regex("^/(?:library/(?:file-)?stream/[^/?#]+/[^/?#]+|playlists/stream/[^/?#]+)\$")
 
+    // A FLAC copy asked for after a failure wins; then the chosen quality; then
+    // a FLAC copy for a codec TVs can't decode.
+    private fun usesFlacCopy(track: Track, options: StreamOptions, flacCopy: Boolean): Boolean =
+        track.streamPath != null && options.canConvertToFlac &&
+            (flacCopy || (options.format == null && track.format?.lowercase() in NEEDS_FLAC))
+
+    private fun transcodes(track: Track, options: StreamOptions, flacCopy: Boolean): Boolean {
+        val stream = track.streamPath ?: return false
+        return !usesFlacCopy(track, options, flacCopy) && options.format != null && TRANSCODABLE.matches(stream)
+    }
+
+    /**
+     * What the TV receives for [track], such as `FLAC · 1024 kbps`, or the
+     * format Aurral converts it to. Null for previews and when nothing is known.
+     */
+    fun qualityLabel(track: Track, options: StreamOptions, flacCopy: Boolean = false): String? = when {
+        track.streamPath == null -> null
+        transcodes(track, options, flacCopy) -> "${options.format!!.uppercase()} · ${options.kbps} kbps"
+        usesFlacCopy(track, options, flacCopy) -> "FLAC · converted from ${track.format?.uppercase() ?: "the original"}"
+        else -> listOfNotNull(
+            track.format?.takeIf { it.isNotBlank() }?.uppercase(),
+            track.bitrateKbps?.let { "$it kbps" },
+        ).joinToString(" · ").ifBlank { null }
+    }
+
     fun build(
         track: Track,
         api: AurralApi?,
@@ -62,11 +87,8 @@ object MediaItems {
         fromRadio: Boolean = false,
     ): MediaItem {
         val stream = track.streamPath
-        // A FLAC copy asked for after a failure wins; then the chosen quality; then
-        // a FLAC copy for a codec TVs can't decode.
-        val useFlac = stream != null && options.canConvertToFlac &&
-            (flacCopy || (options.format == null && track.format?.lowercase() in NEEDS_FLAC))
-        val transcode = stream != null && !useFlac && options.format != null && TRANSCODABLE.matches(stream)
+        val useFlac = usesFlacCopy(track, options, flacCopy)
+        val transcode = transcodes(track, options, flacCopy)
         val url = when {
             api == null -> null
             stream != null -> api.resolve(stream) + when {

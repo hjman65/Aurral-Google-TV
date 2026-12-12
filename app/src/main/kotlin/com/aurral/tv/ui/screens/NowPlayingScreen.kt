@@ -5,6 +5,8 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.runtime.remember
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -86,7 +88,9 @@ import com.aurral.tv.core.RadioArtist
 import com.aurral.tv.core.Track
 import com.aurral.tv.core.formatDuration
 import com.aurral.tv.core.lineAt
+import com.aurral.tv.core.toTrack
 import com.aurral.tv.data.query
+import com.aurral.tv.playback.MediaItems
 import com.aurral.tv.playback.rememberPlaybackPosition
 import com.aurral.tv.ui.AurralColors
 import com.aurral.tv.ui.Icons
@@ -294,6 +298,8 @@ private fun Player(track: Track, panel: Panel, lyricsFocus: FocusRequester, queu
     }
 }
 
+private val LIBRARY_STREAM = Regex("^/library/stream/([^/?#]+)/")
+
 @Composable
 private fun TrackTitle(track: Track, compact: Boolean, modifier: Modifier = Modifier) {
     val player = LocalPlayer.current
@@ -311,6 +317,23 @@ private fun TrackTitle(track: Track, compact: Boolean, modifier: Modifier = Modi
             maxLines = 1,
             textAlign = align,
         )
+        // What the TV is receiving: the file's format and bitrate, or what Aurral converts it to.
+        val app = LocalApp.current
+        // A song from a saved queue, radio or a playlist arrives without its bitrate;
+        // its album's track list has it.
+        val albumId = track.libraryAlbumId ?: track.streamPath?.let { path -> LIBRARY_STREAM.find(path)?.groupValues?.get(1)?.let { java.net.URLDecoder.decode(it, "UTF-8") } }
+        val trackId = track.libraryTrackId
+        val known = if (track.bitrateKbps == null && albumId != null && trackId != null) {
+            query("album-quality/$albumId", staleMs = 30 * 60_000) { api -> api.albumTracks(albumId) }
+                .data?.firstOrNull { it.id == trackId }?.toTrack(albumId = albumId)?.bitrateKbps
+        } else {
+            null
+        }
+        val quality = remember(track, known) { MediaItems.qualityLabel(track.copy(bitrateKbps = track.bitrateKbps ?: known), MediaItems.options(app)) }
+        if (quality != null) {
+            Text(quality, style = MaterialTheme.typography.labelMedium, color = AurralColors.Subtle, maxLines = 1, textAlign = align)
+        }
+        Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
         Text(
             track.title,
             style = if (compact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.displaySmall,
@@ -522,12 +545,22 @@ private fun LyricsPanel(
                             )
                         }
                         // The line the remote is on shows sync and close beside it, so
-                        // neither needs a trip to the top. The space is kept on every
-                        // line so text doesn't rewrap when they show.
-                        Row(
-                            Modifier.padding(start = 6.dp).width(96.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                            verticalAlignment = Alignment.CenterVertically,
+                        // neither needs a trip to the top. They stack in a narrow column,
+                        // kept on every line so text doesn't rewrap when they show, and
+                        // the text reaches as near the right edge as the cover is to the
+                        // left. The stack takes no height of its own: it hangs over the
+                        // lines around it rather than pushing them apart.
+                        Column(
+                            Modifier
+                                // 64 outside the panel + 12 around the text + 13 + 36 = 125 dp from the
+                                // right edge, the cover's margin on the left on a 1080p TV.
+                                .padding(start = 13.dp)
+                                .width(36.dp)
+                                .layout { measurable, constraints ->
+                                    val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+                                    layout(placeable.width, 0) { placeable.place(0, -placeable.height / 2) }
+                                },
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             if (here && synced && !following) {
                                 ActionButton(null, Icons.Refresh, {
