@@ -206,8 +206,8 @@ private fun UpdateRow() {
         is Updater.State.Downloading -> {
             title = "Downloading ${s.version}…"
             value = "${s.percent}%"
-            body = "The installer opens when the download finishes."
-            onClick = null
+            body = "The installer opens when the download finishes. Press to cancel."
+            onClick = updater::cancel
         }
         is Updater.State.Ready -> {
             title = "Install ${s.version}"

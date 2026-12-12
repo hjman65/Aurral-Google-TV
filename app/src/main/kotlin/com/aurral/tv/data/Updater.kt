@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import androidx.core.net.toUri
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import com.aurral.tv.BuildConfig
@@ -16,6 +17,7 @@ import com.aurral.tv.core.compareVersions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,7 +25,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import okhttp3.Call
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -48,6 +52,10 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
     val state: StateFlow<State> = _state.asStateFlow()
 
     private var job: Job? = null
+    @Volatile private var call: Call? = null
+    @Volatile private var received = 0L
+    @Volatile private var stalled = false
+    @Volatile private var cancelled = false
 
     private val http by lazy {
         OkHttpClient.Builder()
@@ -83,17 +91,50 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
         if (job?.isActive == true) return
         job = scope.launch {
             _state.value = State.Downloading(available.version, 0)
+            received = 0L
+            stalled = false
+            // A download that stops moving fails instead of waiting forever.
+            val watchdog = launch {
+                var last = -1L
+                while (true) {
+                    delay(STALL_MS)
+                    if (received == last) {
+                        Log.w(TAG, "No progress for ${STALL_MS / 1000} s at $received bytes; giving up")
+                        stalled = true
+                        call?.cancel()
+                        break
+                    }
+                    last = received
+                }
+            }
             _state.value = try {
                 val file = withContext(Dispatchers.IO) { fetch(available) }
                 verify(file)
+                Log.i(TAG, "Downloaded and checked ${available.version}")
                 State.Ready(available.version, file)
             } catch (e: UpdateException) {
+                Log.w(TAG, "Update refused: ${e.message}")
                 State.Failed(e.message.orEmpty())
             } catch (e: Exception) {
-                State.Failed("The download didn't finish. Check the TV's internet connection and try again.")
+                Log.w(TAG, "Download failed after $received bytes", e)
+                when {
+                    cancelled -> available
+                    stalled -> State.Failed("The download stopped moving. Check the TV's internet connection, then press here to try again.")
+                    else -> State.Failed("The download didn't finish. Check the TV's internet connection, then press here to try again.")
+                }
+            } finally {
+                watchdog.cancel()
+                call = null
+                cancelled = false
             }
             (_state.value as? State.Ready)?.let { install(it) }
         }
+    }
+
+    /** Stops a download in progress and offers the update again. */
+    fun cancel() {
+        cancelled = true
+        call?.cancel()
     }
 
     /**
@@ -144,22 +185,33 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
         folder.mkdirs()
         val file = File(folder, ASSET)
         val request = Request.Builder().url(available.url).header("User-Agent", "AurralTV/${BuildConfig.VERSION_NAME}").build()
-        http.newCall(request).execute().use { response ->
+        // Plain HTTP/1.1 for the file itself: one stream, which some TV and emulator networks handle better.
+        val client = http.newBuilder().protocols(listOf(Protocol.HTTP_1_1)).callTimeout(10, TimeUnit.MINUTES).build()
+        val newCall = client.newCall(request).also { call = it }
+        if (cancelled) newCall.cancel()
+        newCall.execute().use { response ->
             if (!response.isSuccessful) error("GitHub answered ${response.code}")
             val body = response.body
             val total = body.contentLength().takeIf { it > 0 } ?: available.size
+            Log.i(TAG, "Downloading ${available.version} from ${response.request.url.host}: $total bytes over ${response.protocol}")
             if (total > MAX_BYTES) throw UpdateException("The update is larger than expected, so it wasn't downloaded.")
             body.byteStream().use { input ->
                 file.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
                     var read = 0L
+                    var shown = -1
                     while (true) {
                         val n = input.read(buffer)
                         if (n < 0) break
                         read += n
                         if (read > MAX_BYTES) throw UpdateException("The update is larger than expected, so it wasn't downloaded.")
                         output.write(buffer, 0, n)
-                        if (total > 0) _state.value = State.Downloading(available.version, (read * 100 / total).toInt().coerceIn(0, 100))
+                        received = read
+                        val percent = if (total > 0) (read * 100 / total).toInt().coerceIn(0, 100) else 0
+                        if (percent != shown) {
+                            shown = percent
+                            _state.value = State.Downloading(available.version, percent)
+                        }
                     }
                 }
             }
@@ -216,5 +268,7 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
         private const val ASSET = "aurral-tv.apk"
         private const val APK_TYPE = "application/vnd.android.package-archive"
         private const val MAX_BYTES = 100L * 1024 * 1024
+        private const val STALL_MS = 20_000L
+        private const val TAG = "AurralUpdater"
     }
 }
