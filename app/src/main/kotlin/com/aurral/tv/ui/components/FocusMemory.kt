@@ -4,6 +4,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -22,6 +25,7 @@ import kotlinx.coroutines.delay
 class FocusMemory(var key: String?) {
     internal var settled = false
     internal var primary: FocusRequester? = null
+    internal var last: FocusRequester? = null
 
     companion object {
         val saver: Saver<FocusMemory, String> = Saver(save = { it.key ?: "" }, restore = { FocusMemory(it.ifEmpty { null }) })
@@ -29,6 +33,13 @@ class FocusMemory(var key: String?) {
 }
 
 val LocalFocusMemory = staticCompositionLocalOf<FocusMemory?> { null }
+
+/** Bumping [tick] hands focus back to the item the current screen last had focused. */
+class FocusReturn {
+    var tick by mutableIntStateOf(0)
+}
+
+val LocalFocusReturn = staticCompositionLocalOf<FocusReturn?> { null }
 
 /** Gives a screen its own focus memory, saved with the screen's state. */
 @Composable
@@ -48,6 +59,12 @@ fun FocusScreen(content: @Composable () -> Unit) {
             }
             delay(300)
         }
+    }
+    val tick = LocalFocusReturn.current?.tick ?: 0
+    LaunchedEffect(tick) {
+        if (tick == 0) return@LaunchedEffect
+        val target = memory.last ?: memory.primary ?: return@LaunchedEffect
+        runCatching { target.requestFocus() }
     }
     CompositionLocalProvider(LocalFocusMemory provides memory, content = content)
 }
@@ -72,6 +89,7 @@ fun Modifier.rememberFocus(key: String, primary: Boolean = false): Modifier = co
     focusRequester(requester).onFocusChanged {
         if (it.isFocused) {
             memory.key = key
+            memory.last = requester
             memory.settled = true
         }
     }

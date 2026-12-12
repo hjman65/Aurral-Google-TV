@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +37,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Tab
@@ -54,6 +56,7 @@ import com.aurral.tv.ui.LocalApp
 import com.aurral.tv.ui.LocalMenu
 import com.aurral.tv.ui.LocalNavigator
 import com.aurral.tv.ui.components.ActionButton
+import com.aurral.tv.ui.components.motionIn
 import com.aurral.tv.ui.components.EmptyView
 import com.aurral.tv.ui.components.ErrorView
 import com.aurral.tv.ui.components.Loading
@@ -147,19 +150,25 @@ fun LibraryScreen() {
             }
         }
         Spacer(Modifier.height(12.dp))
-        // Albums and Artists have no Play row, so their filters sit under the
-        // tabs; Songs puts them under Play and Shuffle.
-        when (tab) {
-            0 -> FilterBar(albums)
-            1 -> FilterBar(artists)
-        }
-        Box(Modifier.fillMaxSize()) {
+        // A tab's content slides in from the side the remote moved towards.
+        var lastTab by remember { mutableIntStateOf(tab) }
+        val direction = remember(tab) { if (tab < lastTab) -1 else 1 }
+        SideEffect { lastTab = tab }
+        Column(Modifier.fillMaxSize().motionIn(tab, offset = 40.dp * direction)) {
+            // Albums and Artists have no Play row, so their filters sit under the
+            // tabs; Songs puts them under Play and Shuffle.
             when (tab) {
-                0 -> AlbumGrid(albums.filter)
-                1 -> ArtistGrid(artists.filter)
-                2 -> SongList(songs.filter) { FilterBar(songs, Modifier.padding(top = 10.dp)) }
-                3 -> GenreGrid()
-                else -> FavoritesView()
+                0 -> FilterBar(albums)
+                1 -> FilterBar(artists)
+            }
+            Box(Modifier.fillMaxSize()) {
+                when (tab) {
+                    0 -> AlbumGrid(albums.filter)
+                    1 -> ArtistGrid(artists.filter)
+                    2 -> SongList(songs.filter) { FilterBar(songs, Modifier.padding(top = 10.dp)) }
+                    3 -> GenreGrid()
+                    else -> FavoritesView()
+                }
             }
         }
     }
@@ -245,14 +254,14 @@ private fun AlbumGrid(filter: ListFilter, genre: String? = null) {
     LoadMoreWhenNear(list) { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
     PagedState(list, if (filter.isDefault) "No albums yet" else "No albums match") {
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(180.dp),
+            columns = GridCells.Adaptive(170.dp),
             state = state,
             contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 12.dp, bottom = 48.dp),
             horizontalArrangement = Arrangement.spacedBy(24.dp),
             verticalArrangement = Arrangement.spacedBy(26.dp),
         ) {
             itemsIndexed(list.items, key = { _, album -> album.id }) { index, album ->
-                AlbumCard(album, "album:${album.id}", primary = index == 0)
+                AlbumCard(album, "album:${album.id}", primary = index == 0, width = Dp.Unspecified)
             }
         }
     }
@@ -278,7 +287,7 @@ private fun ArtistGrid(filter: ListFilter) {
             verticalArrangement = Arrangement.spacedBy(26.dp),
         ) {
             itemsIndexed(list.items, key = { _, artist -> artist.id }) { index, artist ->
-                LibArtistCard(artist, "artist:${artist.id}", primary = index == 0)
+                LibArtistCard(artist, "artist:${artist.id}", primary = index == 0, width = Dp.Unspecified)
             }
         }
     }

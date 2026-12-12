@@ -3,6 +3,12 @@
 package com.aurral.tv.ui.components
 
 import androidx.compose.runtime.setValue
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.BorderStroke
@@ -13,6 +19,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -115,12 +122,14 @@ fun MediaCard(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val shape = if (round) CircleShape else RoundedCornerShape(12.dp)
-    Column(modifier.width(width)) {
+    // An unspecified width fills the space given, such as a grid cell.
+    val fill = width == Dp.Unspecified
+    Column(if (fill) modifier.fillMaxWidth() else modifier.width(width)) {
         Surface(
             onClick = onClick,
             onLongClick = onLongClick,
             modifier = Modifier
-                .size(width)
+                .then(if (fill) Modifier.fillMaxWidth().aspectRatio(1f) else Modifier.size(width))
                 .then(if (focusKey != null) Modifier.rememberFocus(focusKey, primary) else Modifier),
             shape = ClickableSurfaceDefaults.shape(shape),
             colors = ClickableSurfaceDefaults.colors(containerColor = AurralColors.Surface, focusedContainerColor = AurralColors.Surface),
@@ -128,7 +137,7 @@ fun MediaCard(
             border = cardBorder(shape),
             interactionSource = interaction,
         ) {
-            Artwork(artwork, Modifier.fillMaxSize(), sizeHint = width, placeholder = placeholder, shape = shape)
+            Artwork(artwork, Modifier.fillMaxSize(), sizeHint = if (fill) 220.dp else width, placeholder = placeholder, shape = shape)
         }
         Spacer(Modifier.height(10.dp))
         Text(
@@ -245,8 +254,17 @@ fun ActionButton(
     val shape = RoundedCornerShape(50)
     val height = if (compact) 36.dp else 48.dp
     var focused by remember { mutableStateOf(false) }
+    // A brief nudge forward on press, so a click is felt even when nothing else moves.
+    val pulse = remember { Animatable(1f) }
+    val scope = rememberCoroutineScope()
     Surface(
-        onClick = onClick,
+        onClick = {
+            scope.launch {
+                pulse.animateTo(1.12f, tween(90, easing = FastOutSlowInEasing))
+                pulse.animateTo(1f, tween(160, easing = FastOutSlowInEasing))
+            }
+            onClick()
+        },
         enabled = enabled,
         modifier = modifier
             .then(if (width != null) Modifier.width(width) else Modifier)
@@ -268,7 +286,8 @@ fun ActionButton(
             Modifier
                 .then(if (width != null) Modifier.fillMaxWidth() else Modifier)
                 .padding(horizontal = if (label == null) 12.dp else if (compact) 16.dp else 22.dp)
-                .height(height),
+                .height(height)
+                .graphicsLayer { scaleX = pulse.value; scaleY = pulse.value },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp, Alignment.CenterHorizontally),
         ) {

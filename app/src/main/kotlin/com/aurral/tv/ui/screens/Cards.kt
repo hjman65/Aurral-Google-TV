@@ -48,7 +48,7 @@ fun AlbumCard(album: LibAlbum, focusKey: String, modifier: Modifier = Modifier, 
 }
 
 @Composable
-fun LibArtistCard(artist: LibArtist, focusKey: String, modifier: Modifier = Modifier, primary: Boolean = false) {
+fun LibArtistCard(artist: LibArtist, focusKey: String, modifier: Modifier = Modifier, primary: Boolean = false, width: Dp = 180.dp) {
     val nav = LocalNavigator.current
     val actions = rememberActions()
     MediaCard(
@@ -74,6 +74,7 @@ fun LibArtistCard(artist: LibArtist, focusKey: String, modifier: Modifier = Modi
         },
         focusKey = focusKey,
         primary = primary,
+        width = width,
         modifier = modifier,
     )
 }

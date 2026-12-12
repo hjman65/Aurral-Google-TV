@@ -4,6 +4,22 @@ package com.aurral.tv.ui
 
 import androidx.compose.ui.draw.alpha
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.platform.LocalFocusManager
+import com.aurral.tv.ui.components.MotionMs
+import com.aurral.tv.ui.components.motionIn
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +36,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -27,7 +46,6 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,8 +63,11 @@ import com.aurral.tv.aurralApp
 import com.aurral.tv.playback.PlayerController
 import com.aurral.tv.ui.components.Artwork
 import com.aurral.tv.ui.components.FocusScreen
+import com.aurral.tv.ui.components.FocusReturn
+import com.aurral.tv.ui.components.LocalFocusReturn
 import com.aurral.tv.ui.components.MenuDialog
 import com.aurral.tv.ui.components.MenuHost
+import com.aurral.tv.ui.components.MotionIn
 import com.aurral.tv.ui.components.ToastHost
 import com.aurral.tv.ui.nav.Navigator
 import com.aurral.tv.ui.nav.Route
@@ -128,6 +149,10 @@ private fun AppShell(nav: Navigator, player: PlayerController) {
         )
     }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val focusManager = LocalFocusManager.current
+    val focusReturn = remember { FocusReturn() }
+    val songFocus = remember { FocusRequester() }
+    val sectionFocus = remember(sections) { sections.associate { it.route to FocusRequester() } }
     val savedKeys = remember { mutableSetOf<String>() }
 
     // Back walks the stack; from a section's top it goes Home, and from Home it leaves the app.
@@ -146,8 +171,15 @@ private fun AppShell(nav: Navigator, player: PlayerController) {
             savedKeys.retainAll { k -> (k in live).also { if (!it) holder.removeState(k) } }
             savedKeys.add(key)
         }
+        // A new screen slides in from the right; going back, from the left.
+        val depth = nav.stack.size
+        var lastDepth by remember { mutableIntStateOf(depth) }
+        val direction = remember(key) { if (depth < lastDepth) -1 else 1 }
+        SideEffect { lastDepth = depth }
         holder.SaveableStateProvider(key) {
-            FocusScreen { Screen(nav.current) }
+            MotionIn(key, offset = 48.dp * direction) {
+                CompositionLocalProvider(LocalFocusReturn provides focusReturn) { FocusScreen { Screen(nav.current) } }
+            }
         }
     }
 
@@ -167,27 +199,57 @@ private fun AppShell(nav: Navigator, player: PlayerController) {
                     .background(if (value == DrawerValue.Open) AurralColors.Background else androidx.compose.ui.graphics.Color.Transparent)
                     .padding(horizontal = 12.dp, vertical = 24.dp)
                     .selectableGroup()
-                    .focusRestorer(),
+                    // Opening the menu lands on where the listener is: the playing song on
+                    // Now Playing, otherwise the current section.
+                    .focusProperties {
+                        onEnter = {
+                            val target = if (nav.current == Route.NowPlaying && player.current != null) songFocus
+                            else sectionFocus[nav.section]
+                            if (requestedFocusDirection == FocusDirection.Left && target != null && target.requestFocus()) cancelFocusChange()
+                        }
+                    }
+                    .focusGroup(),
                 verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
             ) {
-                val track = player.current
-                if (track != null) {
-                    DrawerEntry(
-                        selected = false,
-                        label = track.title,
-                        supporting = track.artist,
-                        icon = null,
-                        artwork = track.artworkUrl,
-                        onClick = { if (nav.current != Route.NowPlaying) nav.push(Route.NowPlaying) },
-                    )
-                    Spacer(Modifier.height(12.dp))
+                // The playing song grows into the menu when playback starts and
+                // keeps its last look while it shrinks away.
+                val current = player.current
+                var track by remember { mutableStateOf(current) }
+                if (current != null) track = current
+                AnimatedVisibility(
+                    visible = current != null,
+                    enter = expandVertically(tween(MotionMs, easing = FastOutSlowInEasing)) + fadeIn(tween(MotionMs)),
+                    exit = shrinkVertically(tween(MotionMs)) + fadeOut(tween(MotionMs / 2)),
+                ) {
+                    val shownTrack = track ?: return@AnimatedVisibility
+                    Column {
+                        DrawerEntry(
+                            selected = fullScreen,
+                            label = shownTrack.title,
+                            supporting = shownTrack.artist,
+                            icon = null,
+                            artwork = shownTrack.artworkUrl,
+                            // A new song fades in rather than snapping.
+                            modifier = Modifier.focusRequester(songFocus).motionIn(shownTrack.key, offset = (-12).dp),
+                            onClick = {
+                                // Already there: just hand focus back to the player.
+                                if (nav.current == Route.NowPlaying) {
+                                    focusReturn.tick++
+                                }
+                                else nav.push(Route.NowPlaying)
+                            },
+                        )
+                        Spacer(Modifier.height(12.dp))
+                    }
                 }
                 sections.forEach { section ->
                     DrawerEntry(
-                        selected = nav.section == section.route,
+                        // On Now Playing the song is where the listener is, not the section behind it.
+                        selected = !fullScreen && nav.section == section.route,
                         label = section.label,
                         icon = section.icon,
                         onClick = { nav.select(section.route) },
+                        modifier = Modifier.focusRequester(sectionFocus.getValue(section.route)),
                     )
                 }
             }
@@ -203,12 +265,14 @@ private fun NavigationDrawerScope.DrawerEntry(
     label: String,
     icon: ImageVector?,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     supporting: String? = null,
     artwork: String? = null,
 ) {
     NavigationDrawerItem(
         selected = selected,
         onClick = onClick,
+        modifier = modifier,
         leadingContent = {
             if (artwork != null || icon == null) {
                 Artwork(artwork, Modifier.size(28.dp), sizeHint = 48.dp, placeholder = Icons.Note, shape = RoundedCornerShape(4.dp))
