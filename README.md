@@ -39,6 +39,7 @@ It is a companion to [Aurral Pocket](https://github.com/dylfrancis/aurral-pocket
   - **Playback**: Autoplay (similar music from your Library when the queue runs out), stream quality (original, or MP3, AAC or Opus at a chosen bitrate on servers that convert), loudness levelling, and keeping the screen on while lyrics show.
   - **Home screen**: which Discover rows Home shows, shared with the web app and Pocket.
   - **Server**: Library scans (admins), and proxy headers.
+  - **About**: check for updates and install them from GitHub, and the licences of what the app is built with.
 - **Play reporting** like Pocket: a song counts as played after half its length or 4 minutes, whichever comes first, as source `google-tv`. Now Playing is shown on the server.
 - **Format fallback**: ALAC, APE, WavPack, DSD and other formats Android can't decode are streamed as FLAC copies when the server offers them.
 
@@ -83,7 +84,9 @@ On TVs with Wireless debugging, pair first with the code the TV shows: `adb pair
 
 ### Updating
 
-Install a newer version the same way, from the same link: it replaces the old one and keeps your sign-in and settings.
+From 0.2.2 on, go to **Settings → About → Check for updates**. If there's a newer release, the row changes to **Update to …**: press it to download the update from GitHub and open Android's installer. The first time, Android asks you to allow Aurral TV to install apps: allow it, go back, and press the row again. The app checks only when you press the row, downloads only this repository's release, and refuses a file that isn't Aurral TV, isn't newer or isn't signed with the same key.
+
+You can also install a newer version the same way as the first time, from the same link. Either way it replaces the old one and keeps your sign-in and settings.
 
 ## Building
 

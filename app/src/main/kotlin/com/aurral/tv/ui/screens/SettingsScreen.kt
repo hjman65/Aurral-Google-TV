@@ -33,6 +33,7 @@ import androidx.tv.material3.SwitchDefaults
 import androidx.tv.material3.Text
 import com.aurral.tv.BuildConfig
 import com.aurral.tv.core.normalizeDiscoverLayout
+import com.aurral.tv.data.Updater
 import com.aurral.tv.data.query
 import com.aurral.tv.ui.AurralColors
 import com.aurral.tv.ui.Icons
@@ -137,6 +138,7 @@ fun SettingsScreen() {
                 focusKey = "settings:version",
             )
         }
+        item("updates") { UpdateRow() }
         item("licences") {
             SettingRow(
                 "Licences",
@@ -167,6 +169,59 @@ fun SettingsScreen() {
             )
         }
     }
+}
+
+/** Checks GitHub for a newer Aurral TV, then downloads and installs it on request. */
+@Composable
+private fun UpdateRow() {
+    val updater = LocalApp.current.updater
+    val state by updater.state.collectAsState()
+    val title: String
+    var value: String? = null
+    val body: String
+    val onClick: (() -> Unit)?
+    when (val s = state) {
+        Updater.State.Idle -> {
+            title = "Check for updates"
+            body = "Looks for a newer version of Aurral TV on GitHub."
+            onClick = updater::check
+        }
+        Updater.State.Checking -> {
+            title = "Checking for updates…"
+            body = "Asking GitHub for the latest version."
+            onClick = null
+        }
+        is Updater.State.UpToDate -> {
+            title = "Aurral TV is up to date"
+            value = s.version
+            body = "You have the latest version. Press to check again."
+            onClick = updater::check
+        }
+        is Updater.State.Available -> {
+            title = "Update to ${s.version}"
+            value = "Install"
+            body = "Downloads the new version from GitHub and opens Android's installer. You stay signed in."
+            onClick = { updater.download(s) }
+        }
+        is Updater.State.Downloading -> {
+            title = "Downloading ${s.version}…"
+            value = "${s.percent}%"
+            body = "The installer opens when the download finishes."
+            onClick = null
+        }
+        is Updater.State.Ready -> {
+            title = "Install ${s.version}"
+            value = "Install"
+            body = "If Android asked to allow installing apps, allow it, then press here again."
+            onClick = { updater.install(s) }
+        }
+        is Updater.State.Failed -> {
+            title = "Couldn't update"
+            body = s.message
+            onClick = updater::check
+        }
+    }
+    SettingRow(title, "settings:updates", onClick = onClick ?: {}, value = value, body = body, icon = Icons.Download)
 }
 
 internal const val PAGE_ACCOUNT = "account"

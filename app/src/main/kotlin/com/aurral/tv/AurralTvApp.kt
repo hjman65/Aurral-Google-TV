@@ -44,6 +44,9 @@ class AurralTvApp : Application(), SingletonImageLoader.Factory {
     val favorites = Favorites()
     val toaster = Toaster()
 
+    /** Checks GitHub for a newer version when asked, from Settings → About. */
+    val updater by lazy { com.aurral.tv.data.Updater(this, scope) }
+
     private val _api = MutableStateFlow<AurralApi?>(null)
     /** The API of the signed-in server, or null while signed out. */
     val api: StateFlow<AurralApi?> = _api.asStateFlow()

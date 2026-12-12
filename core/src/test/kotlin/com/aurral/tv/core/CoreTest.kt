@@ -8,6 +8,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ServerAddressTest {
+    @Test fun `versions compare number by number`() {
+        assertTrue(compareVersions("0.2.2", "0.2.1") > 0)
+        assertTrue(compareVersions("0.10.0", "0.9.9") > 0)
+        assertTrue(compareVersions("v0.2.1", "0.2.1") == 0)
+        assertTrue(compareVersions("0.2", "0.2.0") == 0)
+        assertTrue(compareVersions("0.2.0", "0.2.1") < 0)
+    }
+
     @Test fun `bare LAN address tries http first`() {
         assertEquals(
             listOf("http://192.168.1.20:3001", "https://192.168.1.20:3001"),
