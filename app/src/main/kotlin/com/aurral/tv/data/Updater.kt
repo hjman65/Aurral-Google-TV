@@ -66,7 +66,8 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
 
     private val folder get() = File(context.cacheDir, "updates")
 
-    fun check() {
+    /** Asks GitHub for the latest release. A [quiet] check, as at launch, goes back to idle when it fails. */
+    fun check(quiet: Boolean = false) {
         if (job?.isActive == true) return
         job = scope.launch {
             _state.value = State.Checking
@@ -77,11 +78,12 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
                 val asset = release.assets.firstOrNull { it.name == ASSET }
                 when {
                     compareVersions(version, BuildConfig.VERSION_NAME) <= 0 -> State.UpToDate(BuildConfig.VERSION_NAME)
-                    asset == null -> State.Failed("Version $version has no $ASSET to download yet. Try again later.")
+                    asset == null -> if (quiet) State.Idle else State.Failed("Version $version has no $ASSET to download yet. Try again later.")
                     else -> State.Available(version, asset.url, asset.size)
                 }
             } catch (e: Exception) {
-                State.Failed("Couldn't reach GitHub to check for updates. Check the TV's internet connection and try again.")
+                if (quiet) State.Idle
+                else State.Failed("Couldn't reach GitHub to check for updates. Check the TV's internet connection and try again.")
             }
         }
     }

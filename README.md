@@ -84,7 +84,7 @@ On TVs with Wireless debugging, pair first with the code the TV shows: `adb pair
 
 ### Updating
 
-From 0.2.2 on, go to **Settings → About → Check for updates**. If there's a newer release, the row changes to **Update to …**: press it to download the update from GitHub and open Android's installer. The first time, Android asks you to allow Aurral TV to install apps: allow it, go back, and press the row again. The app checks only when you press the row, downloads only this repository's release, and refuses a file that isn't Aurral TV, isn't newer or isn't signed with the same key.
+From 0.2.2 on, go to **Settings → About → Check for updates**. If there's a newer release, the row changes to **Update to …**: press it to download the update from GitHub and open Android's installer. The first time, Android asks you to allow Aurral TV to install apps: allow it, go back, and press the row again. From 0.2.6 on, the app also checks when it opens and every few hours while it runs, and shows a short notice in the top-left corner when an update is out; it downloads only when you press the row, only this repository's release, and refuses a file that isn't Aurral TV, isn't newer or isn't signed with the same key.
 
 You can also install a newer version the same way as the first time, from the same link. Either way it replaces the old one and keeps your sign-in and settings.
 

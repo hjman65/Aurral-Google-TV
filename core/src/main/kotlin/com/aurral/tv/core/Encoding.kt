@@ -31,4 +31,5 @@ fun favoriteEntityId(kind: String, identityKey: String): String =
 
 internal fun urlSegment(value: String): String = encodeURIComponent(value)
 
-internal fun urlQuery(value: String): String = URLEncoder.encode(value, Charsets.UTF_8)
+// The Charset overload is Java 10 and Android 13; the name form works everywhere.
+internal fun urlQuery(value: String): String = URLEncoder.encode(value, "UTF-8")

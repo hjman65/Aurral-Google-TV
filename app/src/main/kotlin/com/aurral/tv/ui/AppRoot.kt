@@ -69,6 +69,7 @@ import com.aurral.tv.ui.components.MenuDialog
 import com.aurral.tv.ui.components.MenuHost
 import com.aurral.tv.ui.components.MotionIn
 import com.aurral.tv.ui.components.ToastHost
+import com.aurral.tv.ui.components.UpdateNotice
 import com.aurral.tv.ui.nav.Navigator
 import com.aurral.tv.ui.nav.Route
 import com.aurral.tv.ui.nav.rememberNavigator
@@ -129,6 +130,7 @@ fun AppRoot(player: PlayerController, nowPlayingRequests: Int) {
             }
             MenuDialog(menu)
             ToastHost(app.toaster)
+            UpdateNotice(app.updater)
         }
     }
 }
