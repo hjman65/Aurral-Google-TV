@@ -20,6 +20,7 @@ data class ApiContract(
 @Serializable
 data class Permissions(
     val addAlbum: Boolean = false,
+    val changeMonitoring: Boolean = false,
     val accessSettings: Boolean = false,
     val accessPlaylists: Boolean = false,
 )
@@ -33,6 +34,7 @@ data class User(
 ) {
     val isAdmin: Boolean get() = role == "admin"
     val canRequest: Boolean get() = isAdmin || permissions.addAlbum
+    val canChangeMonitoring: Boolean get() = isAdmin || permissions.changeMonitoring
     val canOpenPlaylists: Boolean get() = isAdmin || permissions.accessPlaylists
 }
 
@@ -124,6 +126,10 @@ data class TrackFile(
     val durationMs: Double? = null,
     val quality: MediaQuality? = null,
     val available: Boolean = false,
+    /** Where the file is on the server. */
+    val path: String? = null,
+    /** In bytes. */
+    val size: Double? = null,
 )
 
 @Serializable

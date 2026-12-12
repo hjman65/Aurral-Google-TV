@@ -41,6 +41,7 @@ import com.aurral.tv.ui.components.ErrorView
 import com.aurral.tv.ui.components.Loading
 import com.aurral.tv.ui.components.MediaCard
 import com.aurral.tv.ui.components.ScreenPadding
+import com.aurral.tv.ui.components.StillWhenVisibleScrolling
 import com.aurral.tv.ui.components.SectionTitle
 import com.aurral.tv.ui.components.Shelf
 import com.aurral.tv.ui.components.TrackRow
@@ -68,13 +69,13 @@ fun ArtistScreen(route: Route.Artist) {
     // The catalogue side, from MusicBrainz and Last.fm through Aurral. Each part may fail alone.
     val details = if (mbid != null) query("artist/details/$mbid", staleMs = 10 * 60_000) { api -> api.artistDetails(mbid) } else null
     val popular = if (mbid != null) query("artist/popular/$mbid", staleMs = 10 * 60_000) { api ->
-        api.artistPreview(mbid, route.name).map { it.toTrack(route.name, mbid) }
+        api.withoutMissingPreviews(api.artistPreview(mbid, route.name).map { it.toTrack(route.name, mbid) })
     } else null
     val similar = if (mbid != null) query("artist/similar/$mbid", staleMs = 10 * 60_000) { api -> api.similarArtists(mbid) } else null
 
     if (lib == null) {
         if (library.error != null && details?.data == null) return ErrorView(library.error!!, library::refresh)
-        if (library.loading) return Loading()
+        if (library.loading) return Loading(holdFocus = true)
     }
     val libraryId = lib?.artistId
     val albums = lib?.albums.orEmpty()
@@ -82,17 +83,30 @@ fun ArtistScreen(route: Route.Artist) {
     val favoriteId = lib?.artist?.identityKey?.let { favoriteEntityId("artist", it) }
     val inLibrary = albums.isNotEmpty()
     val ownedGroups = albums.mapNotNull { it.releaseGroupMbid }.toSet()
-    val ownedTitles = albums.map { it.displayTitle.lowercase() }.toSet()
+    val ownedTitles = albums.map { titleKey(it.displayTitle) }.toSet()
     val discography = details?.data?.releaseGroups.orEmpty()
-        .filter { it.id !in ownedGroups && it.title.lowercase() !in ownedTitles }
+        .filter { it.id !in ownedGroups && titleKey(it.title) !in ownedTitles }
         .sortedByDescending { it.firstReleaseDate ?: "" }
-    val studio = discography.filter { it.primaryType.equals("Album", true) && it.secondaryTypes.isEmpty() }
-    val other = discography - studio.toSet()
+    val catalogue = discography.groupBy { it.kind }
     val bio = details?.data?.let { it.bio ?: it.overview }?.takeIf { it.isNotBlank() }
+
+    // Aurral calls every Library album an album, so its kind comes from the discography,
+    // by release group or title; one the discography doesn't list is judged by its length.
+    val allGroups = details?.data?.releaseGroups.orEmpty()
+    val groupsById = allGroups.associateBy { it.id }
+    val groupsByTitle = allGroups.groupBy { titleKey(it.title) }
+    val owned = albums.groupBy { album ->
+        val group = album.releaseGroupMbid?.let(groupsById::get)
+            ?: album.mbid?.let(groupsById::get)
+            ?: groupsByTitle[titleKey(album.displayTitle)]?.let { same -> same.firstOrNull { it.kind == kindByLength(album.trackCount) } ?: same.first() }
+        group?.kind ?: kindByLength(album.trackCount)
+    }
+    // Only one kind needs no kind in its title.
+    val ownedTitle: (ReleaseKind) -> String = { kind -> if (owned.size == 1) "In your Library" else "${kind.plural} in your Library" }
 
     // The list reaches under the side menu's strip, so the banner can run to the
     // screen's edge; everything else keeps its place through the start padding.
-    LazyColumn(Modifier.fillMaxSize().underRail(), contentPadding = PaddingValues(start = RailWidth, bottom = 48.dp)) {
+    StillWhenVisibleScrolling { LazyColumn(Modifier.fillMaxSize().underRail(), contentPadding = PaddingValues(start = RailWidth, bottom = 48.dp)) {
         item("header") {
             val artwork = lib?.artist?.coverUrl ?: mbid?.let { artistImagePath(it) }
             Box {
@@ -135,14 +149,18 @@ fun ArtistScreen(route: Route.Artist) {
                             tint = if (starred) AurralColors.Brand else null,
                         )
                     }
+                    if (inLibrary && libraryId != null) {
+                        ActionButton(null, Icons.Info, { actions.aboutArtist(libraryId, name, albums) }, focusKey = "artist:about")
+                    }
                 }
             }
         }
 
-        if (albums.isNotEmpty()) {
-            item("library") {
-                Shelf("In your Library") {
-                    items(albums, key = { it.id }) { AlbumCard(it, "artist:album:${it.id}", showArtist = false) }
+        for (kind in ReleaseKind.entries) {
+            val list = owned[kind] ?: continue
+            item("library:$kind") {
+                Shelf(ownedTitle(kind)) {
+                    items(list, key = { it.id }) { AlbumCard(it, "artist:album:${it.id}", showArtist = false, artistMbid = mbid) }
                 }
             }
         }
@@ -163,8 +181,10 @@ fun ArtistScreen(route: Route.Artist) {
             }
         }
 
-        if (studio.isNotEmpty()) item("studio") { ReleaseShelf("Albums", studio, name, mbid) }
-        if (other.isNotEmpty()) item("other") { ReleaseShelf("Singles, EPs and more", other, name, mbid) }
+        for (kind in ReleaseKind.entries) {
+            val list = catalogue[kind] ?: continue
+            item("catalogue:$kind") { ReleaseShelf(kind.plural, list, name, mbid) }
+        }
 
         val similarArtists = similar?.data.orEmpty()
         if (similarArtists.isNotEmpty()) {
@@ -177,7 +197,7 @@ fun ArtistScreen(route: Route.Artist) {
             }
         }
         if (details?.loading == true && details.data == null) item("loading") { Loading(Modifier.padding(24.dp), "Looking up the discography…") }
-    }
+    } }
 }
 
 @Composable
@@ -198,7 +218,27 @@ private fun ReleaseShelf(title: String, releases: List<ReleaseGroup>, artistName
     }
 }
 
-private fun albumCount(count: Int) = if (count == 1) "1 album" else "$count albums"
+/** The shelves an artist's releases are sorted into, in page order. */
+private enum class ReleaseKind(val plural: String) { Album("Albums"), SingleOrEP("Singles and EPs"), Other("Live, compilations and more") }
+
+private val ReleaseGroup.kind: ReleaseKind
+    get() = when {
+        primaryType.equals("Compilation", true) || secondaryTypes.isNotEmpty() -> ReleaseKind.Other
+        primaryType.equals("Album", true) -> ReleaseKind.Album
+        primaryType.equals("EP", true) || primaryType.equals("Single", true) -> ReleaseKind.SingleOrEP
+        else -> ReleaseKind.Other
+    }
+
+/** A guess for a Library album the discography doesn't list. */
+private fun kindByLength(trackCount: Int) = when (trackCount) {
+    in 1..6 -> ReleaseKind.SingleOrEP
+    else -> ReleaseKind.Album
+}
+
+/** Titles compared without case, punctuation or spacing, so "miss me when you’re drunk" finds "Miss Me When You're Drunk". */
+private fun titleKey(title: String) = title.lowercase().filter { it.isLetterOrDigit() }.ifEmpty { title.lowercase() }
+
+private fun albumCount(count: Int) = if (count == 1) "1 release" else "$count releases"
 
 /**
  * The artist's photo stretched across the top of the page behind the header,

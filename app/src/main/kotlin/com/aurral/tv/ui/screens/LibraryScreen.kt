@@ -36,6 +36,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -140,6 +143,9 @@ fun LibraryScreen() {
     val albums = remember { FilterState("albums", sorts, store) }
     val artists = remember { FilterState("artists", artistSorts, store) }
     val songs = remember { FilterState("songs", sorts, store) }
+    // Down from a tab lands on its first filter, not whichever filter sits nearest below.
+    val firstFilter = remember { FocusRequester() }
+    val hasFilterBar = tabs[tab] == "Albums" || tabs[tab] == "Artists"
 
     Column(Modifier.fillMaxSize().padding(top = 28.dp)) {
         Row(Modifier.padding(horizontal = ScreenPadding), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -149,7 +155,9 @@ fun LibraryScreen() {
                     Tab(
                         selected = tab == index,
                         onFocus = { tabName = label },
-                        modifier = Modifier.rememberFocus("tab:$label", primary = index == tab),
+                        modifier = Modifier
+                            .focusProperties { if (hasFilterBar) down = firstFilter }
+                            .rememberFocus("tab:$label", primary = index == tab),
                     ) {
                         Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                     }
@@ -165,8 +173,8 @@ fun LibraryScreen() {
             // Albums and Artists have no Play row, so their filters sit under the
             // tabs; Songs puts them under Play and Shuffle.
             when (tabs[tab]) {
-                "Albums" -> FilterBar(albums)
-                "Artists" -> FilterBar(artists)
+                "Albums" -> FilterBar(albums, first = firstFilter)
+                "Artists" -> FilterBar(artists, first = firstFilter)
             }
             Box(Modifier.fillMaxSize()) {
                 when (tabs[tab]) {
@@ -182,15 +190,16 @@ fun LibraryScreen() {
     }
 }
 
-/** Three small buttons: all or favorites, a status, and the order. Each opens a menu. */
+/** Three small buttons: all or favorites, a status, and the order. Each opens a menu. [first] is the first button, which the tabs move down to. */
 @Composable
-private fun FilterBar(state: FilterState, modifier: Modifier = Modifier) {
+private fun FilterBar(state: FilterState, modifier: Modifier = Modifier, first: FocusRequester = remember { FocusRequester() }) {
     val menu = LocalMenu.current
     val all = "All ${state.noun}"
     Row(modifier.padding(horizontal = ScreenPadding), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         ActionButton(
             if (state.favorites) "Favorites" else all,
             if (state.favorites) Icons.Favorite else Icons.Library,
+            modifier = Modifier.focusRequester(first),
             onClick = {
                 menu.show("Show", listOf(
                     MenuItem(all, if (!state.favorites) Icons.Check else null) { state.update(favorites = false) },

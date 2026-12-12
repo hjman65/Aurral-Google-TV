@@ -13,6 +13,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -200,6 +205,11 @@ private fun AppShell(nav: Navigator, player: PlayerController) {
                     .alpha(shown)
                     .background(if (value == DrawerValue.Open) AurralColors.Background else androidx.compose.ui.graphics.Color.Transparent)
                     .padding(horizontal = 12.dp, vertical = 24.dp)
+                    // Right goes back to the item the screen had focused, not to whichever
+                    // lines up with the menu entry.
+                    .onPreviewKeyEvent { event ->
+                        event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight && focusReturn.restoreNow()
+                    }
                     .selectableGroup()
                     // Opening the menu lands on where the listener is: the playing song on
                     // Now Playing, otherwise the current section.

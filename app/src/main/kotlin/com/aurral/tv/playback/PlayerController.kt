@@ -98,13 +98,30 @@ class PlayerController(private val context: Context) : Player.Listener {
     }
 
     override fun onPlayerError(error: PlaybackException) {
+        // A preview is a clip Aurral looks up on Deezer; not found means Deezer has none.
+        val preview = MediaItems.track(controller?.currentMediaItem)?.isPreview == true
+        val notFound = (error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode == 404
         this.error = when (error.errorCode) {
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS if preview && notFound -> "No preview of this song was found."
             PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "The server wouldn't send that song."
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Lost the connection to the server."
             else -> "Couldn't play that song."
         }
     }
+
+    /** The audio the player is decoding for the current song, if it has started. */
+    fun currentAudioFormat(): androidx.media3.common.Format? {
+        val c = controller ?: return null
+        for (group in c.currentTracks.groups) {
+            if (group.type != C.TRACK_TYPE_AUDIO) continue
+            for (i in 0 until group.length) if (group.isTrackSelected(i)) return group.getTrackFormat(i)
+        }
+        return null
+    }
+
+    /** Whether the current song streams as Aurral's FLAC copy, as after a codec the TV couldn't decode. */
+    fun currentUsesFlacCopy(): Boolean = MediaItems.isFlacCopy(controller?.currentMediaItem)
 
     fun clearError() {
         error = null

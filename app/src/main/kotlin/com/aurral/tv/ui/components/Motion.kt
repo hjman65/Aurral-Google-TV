@@ -5,6 +5,10 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -41,3 +45,33 @@ fun Modifier.motionIn(key: Any?, offset: Dp = 0.dp, scaleFrom: Float = 1f, durat
 fun MotionIn(key: Any?, modifier: Modifier = Modifier, offset: Dp = 0.dp, content: @Composable () -> Unit) {
     Box(modifier.motionIn(key, offset)) { content() }
 }
+
+/**
+ * Scrolling for a page with buttons over a list, such as an album: an item that is
+ * already wholly on screen doesn't scroll the page. Android TV's usual rule moves
+ * every focused item to a third of the way down, which bounced the page as focus
+ * went along the header's buttons.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+private object StillWhenVisible : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        val trailing = offset + size
+        if (offset >= 0f && trailing <= containerSize) return 0f
+        if (size >= containerSize) return offset
+        // Otherwise just far enough to bring it on, with some room past it to see what's next.
+        val margin = containerSize * 0.15f
+        return if (offset < 0f) offset - margin else trailing - containerSize + margin
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun StillWhenVisibleScrolling(content: @Composable () -> Unit) {
+    // Rows of cards inside keep the scrolling they had: see [Shelf].
+    val outer = LocalBringIntoViewSpec.current
+    CompositionLocalProvider(LocalBringIntoViewSpec provides StillWhenVisible, LocalRowScrolling provides outer, content = content)
+}
+
+/** The scrolling a page had before [StillWhenVisibleScrolling], for the rows of cards inside it. */
+@OptIn(ExperimentalFoundationApi::class)
+val LocalRowScrolling = androidx.compose.runtime.staticCompositionLocalOf<BringIntoViewSpec?> { null }

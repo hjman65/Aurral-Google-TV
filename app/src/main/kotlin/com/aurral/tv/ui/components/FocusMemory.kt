@@ -2,6 +2,7 @@ package com.aurral.tv.ui.components
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
@@ -37,6 +38,12 @@ val LocalFocusMemory = staticCompositionLocalOf<FocusMemory?> { null }
 /** Bumping [tick] hands focus back to the item the current screen last had focused. */
 class FocusReturn {
     var tick by mutableIntStateOf(0)
+
+    /** Set by the screen showing: moves focus to its last focused item, if it can. */
+    internal var restore: (() -> Boolean)? = null
+
+    /** Focus to the current screen's last focused item now. False when there is none to go to. */
+    fun restoreNow(): Boolean = restore?.invoke() == true
 }
 
 val LocalFocusReturn = staticCompositionLocalOf<FocusReturn?> { null }
@@ -65,6 +72,17 @@ fun FocusScreen(content: @Composable () -> Unit) {
         if (tick == 0) return@LaunchedEffect
         val target = memory.last ?: memory.primary ?: return@LaunchedEffect
         runCatching { target.requestFocus() }
+    }
+    // The side menu hands focus back through this, so Right returns to the item
+    // left rather than whichever one lines up with the menu entry.
+    val focusReturn = LocalFocusReturn.current
+    DisposableEffect(focusReturn, memory) {
+        val restore = {
+            val target = memory.last ?: memory.primary
+            target != null && runCatching { target.requestFocus() }.getOrDefault(false)
+        }
+        focusReturn?.restore = restore
+        onDispose { if (focusReturn?.restore === restore) focusReturn.restore = null }
     }
     CompositionLocalProvider(LocalFocusMemory provides memory, content = content)
 }

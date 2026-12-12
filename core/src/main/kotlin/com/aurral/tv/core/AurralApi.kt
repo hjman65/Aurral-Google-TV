@@ -1,6 +1,11 @@
 package com.aurral.tv.core
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
@@ -267,6 +272,18 @@ class AurralApi(
         ),
     )
 
+    /** Every Library track of one artist, downloaded or not, following the pages. */
+    suspend fun artistTracks(artistId: String): List<LibTrack> {
+        val tracks = mutableListOf<LibTrack>()
+        var page = 1
+        while (true) {
+            val result = library("tracks", page = page, pageSize = 100, artistId = artistId, availableOnly = false)
+            tracks += result.tracks
+            if (!result.hasMore || result.tracks.isEmpty()) return tracks
+            page += 1
+        }
+    }
+
     /** Every track of one Library album, in album order, following the pages. */
     suspend fun albumTracks(albumId: String): List<LibTrack> {
         val tracks = mutableListOf<LibTrack>()
@@ -371,6 +388,11 @@ class AurralApi(
             },
         )
 
+    /** Monitors a Library album, which makes Aurral search for the songs it is missing. */
+    suspend fun monitorAlbum(albumId: String) {
+        send<JsonObject, JsonObject>("PUT", "library/albums/${urlSegment(albumId)}", buildJsonObject { put("monitored", true) })
+    }
+
     suspend fun requestTrack(track: Track): TrackRequestResponse = send(
         "POST",
         "library/downloads/track",
@@ -382,6 +404,8 @@ class AurralApi(
             track.albumMbid?.let { put("albumMbid", it) }
             track.trackMbid?.let { put("trackMbid", it) }
             track.durationMs?.let { put("durationMs", it) }
+            // A song the Library lists without a file is searched for again in its place.
+            track.libraryTrackId?.let { put("libraryTrackId", it) }
         },
     )
 
@@ -394,6 +418,44 @@ class AurralApi(
 
     suspend fun similarArtists(mbid: String, limit: Int = 16): List<SimilarArtist> =
         get<SimilarArtistsResponse>("artists/${urlSegment(mbid)}/similar", mapOf("limit" to limit)).artists
+
+    /**
+     * Whether a preview link leads to a clip. Aurral looks the song up on Deezer and
+     * redirects to the clip, or answers 404 when there is none; the redirect isn't
+     * followed. Null when it can't tell, as on a timeout.
+     */
+    suspend fun previewExists(previewUrl: String): Boolean? {
+        val url = resolve(previewUrl) ?: return false
+        // Only Aurral's own lookups can be asked; a direct link is taken on trust.
+        if (!url.startsWith(serverUrl.trimEnd('/') + "/api/deezer/preview")) return true
+        val client = http.newBuilder().followRedirects(false).callTimeout(15, TimeUnit.SECONDS).build()
+        val request = Request.Builder().url(url).get().build()
+        return try {
+            val code = withContext(Dispatchers.IO) { client.newCall(request).executeAsync().use { it.code } }
+            when (code) {
+                in 200..399 -> true
+                404 -> false
+                else -> null
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    /** [tracks] with the previews Aurral can't find taken off, checked a few at a time. */
+    suspend fun withoutMissingPreviews(tracks: List<Track>): List<Track> = coroutineScope {
+        val gate = Semaphore(6)
+        tracks.map { track ->
+            async {
+                val preview = track.previewUrl
+                if (track.streamPath != null || preview == null) return@async track
+                val exists = gate.withPermit { previewExists(preview) }
+                if (exists == false) track.copy(previewUrl = null) else track
+            }
+        }.awaitAll()
+    }
 
     suspend fun releaseGroup(mbid: String): ReleaseGroupDetails = get("artists/release-group/${urlSegment(mbid)}")
 

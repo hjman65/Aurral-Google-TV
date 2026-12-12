@@ -12,6 +12,7 @@ import com.aurral.tv.core.artistImagePath
 import com.aurral.tv.core.favoriteEntityId
 import com.aurral.tv.core.toTrack
 import com.aurral.tv.ui.Icons
+import com.aurral.tv.ui.LocalApi
 import com.aurral.tv.ui.LocalNavigator
 import com.aurral.tv.ui.components.MediaCard
 import com.aurral.tv.ui.components.MenuItem
@@ -20,9 +21,18 @@ import com.aurral.tv.ui.rememberActions
 
 /** A Library album, which opens its page and plays from a long press. */
 @Composable
-fun AlbumCard(album: LibAlbum, focusKey: String, modifier: Modifier = Modifier, primary: Boolean = false, width: Dp = 180.dp, showArtist: Boolean = true) {
+fun AlbumCard(
+    album: LibAlbum,
+    focusKey: String,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+    width: Dp = 180.dp,
+    showArtist: Boolean = true,
+    artistMbid: String? = null,
+) {
     val nav = LocalNavigator.current
     val actions = rememberActions()
+    val api = LocalApi.current
     MediaCard(
         title = album.displayTitle,
         subtitle = if (showArtist) album.albumArtist else album.year,
@@ -37,6 +47,19 @@ fun AlbumCard(album: LibAlbum, focusKey: String, modifier: Modifier = Modifier, 
                     album.identityKey?.let { key ->
                         MenuItem("Add or remove favorite", Icons.FavoriteBorder) { actions.toggleFavorite(favoriteEntityId("album", key), album.displayTitle) }
                     },
+                    // Offered when the account may; whether anything is missing is checked when chosen.
+                    MenuItem("Download missing songs", Icons.Download) {
+                        actions.launch("Couldn't check the album.") {
+                            val tracks = api.albumTracks(album.id)
+                            val mbid = artistMbid ?: tracks.firstNotNullOfOrNull { it.artistMbid }
+                            when {
+                                tracks.map { it.toTrack(album) }.all { it.isPlayable } -> actions.toast("Every song on ${album.displayTitle} is already downloaded.")
+                                !actions.canDownloadMissing(album, mbid) -> actions.toast("Your account can't download albums.")
+                                else -> actions.downloadMissing(album, mbid, album.albumArtist)
+                            }
+                        }
+                    }.takeIf { actions.canRequestAnything() },
+                    MenuItem("About", Icons.Info) { actions.aboutAlbum(album) },
                 ),
             )
         },
@@ -69,6 +92,7 @@ fun LibArtistCard(artist: LibArtist, focusKey: String, modifier: Modifier = Modi
                     MenuItem("Start radio", Icons.Radio) {
                         actions.radio(artist.displayName, artists = listOf(RadioArtist(artist.id, artist.mbid, artist.displayName)))
                     },
+                    MenuItem("About", Icons.Info) { actions.aboutArtist(artist.id, artist.displayName) },
                 ),
             )
         },

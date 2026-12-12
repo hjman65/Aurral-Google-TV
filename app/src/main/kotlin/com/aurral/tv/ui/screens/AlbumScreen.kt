@@ -57,6 +57,7 @@ import com.aurral.tv.ui.components.EmptyView
 import com.aurral.tv.ui.components.ErrorView
 import com.aurral.tv.ui.components.Loading
 import com.aurral.tv.ui.components.ScreenPadding
+import com.aurral.tv.ui.components.StillWhenVisibleScrolling
 import com.aurral.tv.ui.components.TrackRow
 import com.aurral.tv.ui.nav.Route
 import com.aurral.tv.ui.rememberActions
@@ -180,13 +181,14 @@ private fun LibraryAlbum(albumId: String, route: Route.Album) {
         val album = api.album(albumId)
         LoadedAlbum(album, api.albumTracks(albumId).inAlbumOrder(albumId).map { it.toTrack(album, albumId) })
     }
-    val data = loaded.data ?: return if (loaded.error != null) ErrorView(loaded.error!!, loaded::refresh) else Loading()
+    val data = loaded.data ?: return if (loaded.error != null) ErrorView(loaded.error!!, loaded::refresh) else Loading(holdFocus = true)
     val album = data.album
     val tracks = data.tracks
     val favoriteId = album?.identityKey?.let { favoriteEntityId("album", it) }
     val missing = tracks.count { !it.isPlayable }
+    val artistMbid = tracks.firstNotNullOfOrNull { it.artistMbid } ?: route.artistMbid
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp)) {
+    StillWhenVisibleScrolling { LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp)) {
         item("header") {
             DetailHeader(
                 artwork = album?.coverUrl,
@@ -203,6 +205,11 @@ private fun LibraryAlbum(albumId: String, route: Route.Album) {
                 ActionButton("Play", Icons.Play, { actions.play(tracks) }, emphasized = true, focusKey = "album:play", primary = true)
                 ActionButton("Shuffle", Icons.Shuffle, { actions.play(tracks, shuffle = true) }, focusKey = "album:shuffle")
                 ActionButton("Radio", Icons.Radio, { actions.radio(album?.displayTitle ?: route.title, albumIds = listOf(albumId)) }, focusKey = "album:radio")
+                if (album != null && missing > 0 && actions.canDownloadMissing(album, artistMbid)) {
+                    ActionButton("Download missing", Icons.Download, {
+                        actions.downloadMissing(album, artistMbid, album.albumArtist ?: route.artist)
+                    }, focusKey = "album:missing")
+                }
                 if (favoriteId != null) {
                     val starred = favoriteId in favorites
                     ActionButton(
@@ -219,6 +226,7 @@ private fun LibraryAlbum(albumId: String, route: Route.Album) {
                         nav.push(Route.Artist(libraryId = artistId, name = album.albumArtist ?: route.artist))
                     }, focusKey = "album:artist")
                 }
+                if (album != null) ActionButton(null, Icons.Info, { actions.aboutAlbum(album, tracks) }, focusKey = "album:about")
             }
         }
         if (tracks.isEmpty()) item("empty") { EmptyView("No songs on this album yet") }
@@ -230,7 +238,7 @@ private fun LibraryAlbum(albumId: String, route: Route.Album) {
             onMenu = { actions.trackMenu(tracks[it], tracks, it) },
             status = { if (it.isPlayable) null else "Missing" },
         )
-    }
+    } }
 }
 
 private data class LoadedRelease(val release: ReleaseGroupDetails, val tracks: List<Track>, val libraryAlbumId: String?, val status: String?)
@@ -251,17 +259,19 @@ private fun CatalogAlbum(mbid: String, route: Route.Album) {
             .map { it.toTrack(release) }
         LoadedRelease(release, tracks, lookup?.libraryAlbumId?.takeIf { lookup.inLibrary }, lookup?.status?.takeIf { it.isNotBlank() })
     }
-    val data = loaded.data ?: return if (loaded.error != null) ErrorView(loaded.error!!, loaded::refresh) else Loading()
+    val data = loaded.data ?: return if (loaded.error != null) ErrorView(loaded.error!!, loaded::refresh) else Loading(holdFocus = true)
     if (data.libraryAlbumId != null) return LibraryAlbum(data.libraryAlbumId, route)
 
     val release = data.release
-    val tracks = data.tracks
+    // The list shows at once; songs Aurral finds no preview for stop offering one when checked.
+    val checked = query("release/previews/$mbid", staleMs = 10 * 60_000) { api -> api.withoutMissingPreviews(data.tracks) }
+    val tracks = checked.data ?: data.tracks
     val artistMbid = release.artistMbid ?: route.artistMbid
     val title = release.title.ifBlank { route.title }
     val artistName = release.artistName.ifBlank { route.artist }
     val status = requested ?: data.status
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp)) {
+    StillWhenVisibleScrolling { LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp)) {
         item("header") {
             DetailHeader(
                 artwork = release.coverUrl ?: releaseGroupCoverPath(mbid, artistName, title),
@@ -323,7 +333,7 @@ private fun CatalogAlbum(mbid: String, route: Route.Album) {
             onPlay = { index -> if (tracks[index].isPlayable) actions.play(tracks, index) else actions.trackMenu(tracks[index]) },
             onMenu = { actions.trackMenu(tracks[it], tracks, it) },
         )
-    }
+    } }
 }
 
 private fun com.aurral.tv.core.Session.canRequestHere() = user?.canRequest == true

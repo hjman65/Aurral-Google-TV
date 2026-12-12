@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -42,6 +43,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -56,9 +63,22 @@ import com.aurral.tv.ui.AurralColors
 import com.aurral.tv.ui.Icons
 import kotlinx.coroutines.delay
 
+/**
+ * A loading message. With [holdFocus], as on a page just opened, it keeps focus
+ * while the page loads: the card that opened the page is gone, and focus would
+ * otherwise fall to the side menu and open it. The page's primary item takes
+ * focus from it once loaded.
+ */
 @Composable
-fun Loading(modifier: Modifier = Modifier, label: String = "Loading…") {
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+fun Loading(modifier: Modifier = Modifier, label: String = "Loading…", holdFocus: Boolean = false) {
+    val holder = remember { FocusRequester() }
+    if (holdFocus) LaunchedEffect(Unit) { runCatching { holder.requestFocus() } }
+    Box(
+        modifier
+            .fillMaxSize()
+            .then(if (holdFocus) Modifier.focusRequester(holder).focusable() else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
         Text(label, style = MaterialTheme.typography.titleMedium, color = AurralColors.Subtle)
     }
 }
@@ -241,6 +261,9 @@ fun BoxScope.ToastHost(toaster: Toaster) {
     }
 }
 
+private fun KeyEvent.isSelectKey() =
+    key == Key.DirectionCenter || key == Key.Enter || key == Key.NumPadEnter || key == Key.ButtonA
+
 /** One choice of a long-press menu. */
 data class MenuItem(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector?, val action: () -> Unit)
 
@@ -251,16 +274,21 @@ class MenuHost {
         private set
     var items by mutableStateOf<List<MenuItem>>(emptyList())
         private set
+    /** Label and value rows shown above the choices, as a song's About has. */
+    var details by mutableStateOf<List<Pair<String, String>>>(emptyList())
+        private set
 
-    fun show(title: String, items: List<MenuItem>) {
+    fun show(title: String, items: List<MenuItem>, details: List<Pair<String, String>> = emptyList()) {
         if (items.isEmpty()) return
         this.title = title
         this.items = items
+        this.details = details
     }
 
     fun dismiss() {
         title = null
         items = emptyList()
+        details = emptyList()
     }
 }
 
@@ -268,15 +296,34 @@ class MenuHost {
 fun MenuDialog(host: MenuHost) {
     val title = host.title ?: return
     val first = remember(title) { FocusRequester() }
+    // The menu opens while OK is still held from the long press. Until OK is
+    // pressed afresh, its repeats and its release are swallowed, so letting go
+    // doesn't choose the first item.
+    var armed by remember(title) { mutableStateOf(false) }
     Dialog(onDismissRequest = host::dismiss) {
         Column(
             Modifier
-                .width(420.dp)
+                .onPreviewKeyEvent { event ->
+                    if (!event.isSelectKey()) return@onPreviewKeyEvent false
+                    if (!armed && event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) armed = true
+                    !armed
+                }
+                .width(if (host.details.isEmpty()) 420.dp else 620.dp)
                 .background(AurralColors.Surface, RoundedCornerShape(20.dp))
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, modifier = Modifier.padding(start = 6.dp, bottom = 6.dp))
+            if (host.details.isNotEmpty()) {
+                Column(Modifier.padding(start = 6.dp, end = 6.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    host.details.forEach { (label, value) ->
+                        Row {
+                            Text(label, style = MaterialTheme.typography.bodyMedium, color = AurralColors.Subtle, modifier = Modifier.width(150.dp))
+                            Text(value, style = MaterialTheme.typography.bodyMedium, color = AurralColors.Text)
+                        }
+                    }
+                }
+            }
             host.items.forEachIndexed { index, item ->
                 ActionButton(
                     item.label,

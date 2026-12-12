@@ -26,6 +26,11 @@ data class Track(
     val format: String? = null,
     /** The file's bitrate, when Aurral has read it from a Library file. */
     val bitrateKbps: Int? = null,
+    /** More about a Library file, for the song's About. */
+    val sampleRateHz: Int? = null,
+    val bitDepth: Int? = null,
+    val fileSizeBytes: Long? = null,
+    val fileName: String? = null,
     val artistMbid: String? = null,
     val albumMbid: String? = null,
     val trackMbid: String? = null,
@@ -82,6 +87,10 @@ fun LibTrack.toTrack(album: LibAlbum? = null, albumId: String? = album?.id ?: st
         format = file?.quality?.format?.lowercase()?.takeIf { it == "alac" } ?: file?.format ?: file?.quality?.format?.lowercase(),
         // Aurral reports bits per second.
         bitrateKbps = file?.quality?.bitrate?.takeIf { it > 0 }?.let { Math.round(it / 1000).toInt() },
+        sampleRateHz = file?.quality?.sampleRate?.takeIf { it > 0 }?.toInt(),
+        bitDepth = file?.quality?.bitsPerSample?.takeIf { it > 0 }?.toInt(),
+        fileSizeBytes = file?.size?.takeIf { it > 0 }?.toLong(),
+        fileName = file?.path?.substringAfterLast('/')?.substringAfterLast('\\')?.takeIf { it.isNotBlank() },
         artistMbid = artistMbid,
         albumMbid = album?.releaseGroupMbid,
         trackMbid = mbid,

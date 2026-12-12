@@ -34,6 +34,7 @@ import com.aurral.tv.ui.components.ErrorView
 import com.aurral.tv.ui.components.Loading
 import com.aurral.tv.ui.components.MediaCard
 import com.aurral.tv.ui.components.ScreenPadding
+import com.aurral.tv.ui.components.StillWhenVisibleScrolling
 import com.aurral.tv.ui.components.Shelf
 import com.aurral.tv.ui.nav.Route
 import com.aurral.tv.ui.rememberActions
@@ -174,11 +175,11 @@ fun PlaylistScreen(route: Route.Playlist) {
         }
     }
 
-    val data = jobs.data ?: return if (jobs.error != null) ErrorView(jobs.error!!, jobs::refresh) else Loading()
+    val data = jobs.data ?: return if (jobs.error != null) ErrorView(jobs.error!!, jobs::refresh) else Loading(holdFocus = true)
     val ready = tracks.count { it.isPlayable }
     val pending = data.size - ready
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp)) {
+    StillWhenVisibleScrolling { LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp)) {
         item("header") {
             DetailHeader(
                 artwork = route.artworkUrl ?: api.flowArtworkPath(route.id, flow?.artworkRevision ?: playlist?.artworkRevision),
@@ -230,7 +231,7 @@ fun PlaylistScreen(route: Route.Playlist) {
             showAlbum = true,
             status = { labels[it.key] },
         )
-    }
+    } }
 }
 
 @Composable
@@ -243,13 +244,13 @@ fun BrowsePlaylistScreen(route: Route.BrowsePlaylist) {
     val loaded = query("browse/${route.provider}/${route.id}", staleMs = 5 * 60_000) { it.browsePlaylist(route.provider, route.id) }
     var savedId by remember { mutableStateOf<String?>(null) }
 
-    val playlist = loaded.data ?: return if (loaded.error != null) ErrorView(loaded.error!!, loaded::refresh) else Loading()
+    val playlist = loaded.data ?: return if (loaded.error != null) ErrorView(loaded.error!!, loaded::refresh) else Loading(holdFocus = true)
     val tracks = playlist.tracks.mapIndexed { index, track -> track.toTrack(index) }
     val owned = playlist.tracks.count { it.owned != null }
     val libraryId = savedId ?: playlist.libraryPlaylistId
     val name = playlist.name.ifBlank { route.name }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp)) {
+    StillWhenVisibleScrolling { LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp)) {
         item("header") {
             DetailHeader(
                 artwork = playlist.artworkUrl ?: route.artworkUrl,
@@ -292,5 +293,5 @@ fun BrowsePlaylistScreen(route: Route.BrowsePlaylist) {
             onMenu = { actions.trackMenu(tracks[it], tracks, it) },
             showAlbum = true,
         )
-    }
+    } }
 }

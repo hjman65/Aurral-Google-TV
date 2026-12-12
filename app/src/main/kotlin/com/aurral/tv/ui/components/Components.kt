@@ -40,6 +40,8 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -237,12 +239,17 @@ fun Shelf(title: String, modifier: Modifier = Modifier, content: LazyListScope.(
             style = MaterialTheme.typography.titleLarge,
             modifier = Modifier.padding(start = ScreenPadding, bottom = 4.dp),
         )
-        LazyRow(
-            modifier = Modifier.fillMaxWidth().focusRestorer(first),
-            contentPadding = PaddingValues(horizontal = ScreenPadding, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(22.dp),
-            content = { FirstItemScope(this, first).content() },
-        )
+        val row: @Composable () -> Unit = {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth().focusRestorer(first),
+                contentPadding = PaddingValues(horizontal = ScreenPadding, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(22.dp),
+                content = { FirstItemScope(this, first).content() },
+            )
+        }
+        // On a page that keeps still while its buttons take focus, cards still scroll as usual.
+        val rowScrolling = LocalRowScrolling.current
+        if (rowScrolling != null) CompositionLocalProvider(LocalBringIntoViewSpec provides rowScrolling, content = row) else row()
     }
 }
 

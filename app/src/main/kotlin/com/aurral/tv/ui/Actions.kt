@@ -5,11 +5,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.aurral.tv.AurralTvApp
 import com.aurral.tv.core.AurralApi
+import com.aurral.tv.core.LibAlbum
 import com.aurral.tv.core.RadioArtist
 import com.aurral.tv.core.Session
 import com.aurral.tv.core.Track
+import com.aurral.tv.core.formatDuration
 import com.aurral.tv.core.toTrack
 import com.aurral.tv.data.friendly
+import com.aurral.tv.playback.MediaItems
 import com.aurral.tv.playback.PlayerController
 import com.aurral.tv.ui.components.MenuHost
 import com.aurral.tv.ui.components.MenuItem
@@ -94,6 +97,125 @@ class Actions(
         )
     }
 
+    /**
+     * Whether this account can have Aurral fetch an album's missing songs, as Pocket's
+     * re-search does: an unmonitored album is monitored, a monitored one requested again.
+     */
+    fun canDownloadMissing(album: LibAlbum, artistMbid: String?): Boolean {
+        val user = session.user ?: return false
+        return if (!album.monitored) user.canChangeMonitoring
+        else user.canRequest && (album.releaseGroupMbid ?: album.mbid) != null && artistMbid != null
+    }
+
+    fun canRequestAnything(): Boolean = session.user?.let { it.canRequest || it.canChangeMonitoring } == true
+
+    fun downloadMissing(album: LibAlbum, artistMbid: String?, artistName: String?) = launch("Couldn't download the missing songs.") {
+        val albumMbid = album.releaseGroupMbid ?: album.mbid
+        when {
+            !album.monitored -> api.monitorAlbum(album.id)
+            albumMbid != null && artistMbid != null ->
+                api.requestAlbum(albumMbid, album.displayTitle, artistMbid, artistName ?: album.albumArtist.orEmpty())
+            else -> return@launch toast("Aurral doesn't know this album well enough to search for it.")
+        }
+        toast("Aurral will download the rest of ${album.displayTitle}.")
+    }
+
+    /** A song's file and how it streams to this TV. */
+    fun about(track: Track) {
+        val options = MediaItems.options(app)
+        val playing = player.current?.key == track.key
+        val format = track.format?.takeIf { it.isNotBlank() }?.lowercase()
+        val details = buildList {
+            add("Artist" to track.artist)
+            track.album?.let { add("Album" to it) }
+            track.durationMs?.takeIf { it > 0 }?.let { add("Length" to formatDuration(it)) }
+            if (format != null) {
+                val kind = when (format) {
+                    in LOSSLESS -> " (lossless)"
+                    in LOSSY -> " (lossy)"
+                    else -> ""
+                }
+                add("File type" to format.uppercase() + kind)
+            }
+            track.bitrateKbps?.let { add("Bitrate" to "%,d kbps".format(it)) }
+            track.sampleRateHz?.let { add("Sample rate" to khz(it)) }
+            track.bitDepth?.let { add("Bit depth" to "$it-bit") }
+            track.fileSizeBytes?.let { add("File size" to megabytes(it)) }
+            track.fileName?.let { add("File" to it) }
+            add(
+                "Streams as" to when {
+                    track.streamPath != null ->
+                        MediaItems.qualityLabel(track, options, flacCopy = playing && player.currentUsesFlacCopy())
+                            ?.let { if (options.format == null && !(playing && player.currentUsesFlacCopy()) && format !in NEEDS_CONVERTING) "$it (the original file)" else it }
+                            ?: "The original file"
+                    track.previewUrl != null -> "A 30-second preview"
+                    else -> "Not downloaded yet"
+                },
+            )
+            add(
+                "Stream setting" to (options.format?.let { "${it.uppercase()} at ${options.kbps} kbps" } ?: "Original quality"),
+            )
+            if (playing) {
+                player.currentAudioFormat()?.let { decoded ->
+                    val parts = listOfNotNull(
+                        decoded.sampleMimeType?.substringAfter('/')?.removePrefix("x-")?.uppercase()?.takeIf { it.isNotBlank() },
+                        decoded.bitrate.takeIf { it > 0 }?.let { "${it / 1000} kbps" },
+                        decoded.sampleRate.takeIf { it > 0 }?.let(::khz),
+                        when (decoded.channelCount) {
+                            1 -> "mono"
+                            2 -> "stereo"
+                            in 3..Int.MAX_VALUE -> "${decoded.channelCount} channels"
+                            else -> null
+                        },
+                    )
+                    if (parts.isNotEmpty()) add("Playing now" to parts.joinToString(" · "))
+                }
+            }
+        }
+        menu.show(track.title, listOf(MenuItem("Close", Icons.Close) {}), details)
+    }
+
+    /** An album's files, summed up, and how they stream to this TV. Loads the songs when not given. */
+    fun aboutAlbum(album: LibAlbum, loaded: List<Track>? = null) = launch("Couldn't read the album.") {
+        val tracks = loaded ?: api.albumTracks(album.id).map { it.toTrack(album) }
+        val downloaded = tracks.filter { it.streamPath != null }
+        val missing = tracks.size - downloaded.size
+        val options = MediaItems.options(app)
+        val details = buildList {
+            album.albumArtist?.let { add("Artist" to it) }
+            album.releaseDate?.takeIf { it.isNotBlank() }?.let { add("Released" to it.take(10)) }
+            add("Songs" to if (missing > 0) "${tracks.size} (${downloaded.size} downloaded, $missing missing)" else "${tracks.size}")
+            // Aurral knows only downloaded songs' lengths.
+            tracks.sumOf { it.durationMs ?: 0L }.takeIf { it > 0 }?.let { add((if (missing > 0) "Length downloaded" else "Length") to formatDuration(it)) }
+            addFileSummary(downloaded)
+            add("Monitored" to if (album.monitored) "Yes, Aurral fetches what's missing" else "No")
+            add("Streams as" to (options.format?.let { "${it.uppercase()} at ${options.kbps} kbps (converted by Aurral)" } ?: "The original files"))
+        }
+        menu.show(album.displayTitle, listOf(MenuItem("Close", Icons.Close) {}), details)
+    }
+
+    /** All of an artist's Library music, summed up. Loads what isn't given. */
+    fun aboutArtist(artistId: String, name: String, loadedAlbums: List<LibAlbum>? = null) = launch("Couldn't read the artist.") {
+        val albums = loadedAlbums ?: api.artistAlbums(artistId).second
+        val tracks = api.artistTracks(artistId).map { it.toTrack() }
+        val downloaded = tracks.filter { it.streamPath != null }
+        val missing = tracks.size - downloaded.size
+        val options = MediaItems.options(app)
+        val details = buildList {
+            if (albums.isNotEmpty()) {
+                val monitored = albums.count { it.monitored }
+                add("Releases" to "${albums.size} in your Library" + if (monitored > 0) " ($monitored monitored)" else "")
+                val years = albums.mapNotNull { it.year }.sorted()
+                if (years.isNotEmpty()) add("Years" to if (years.first() == years.last()) years.first() else "${years.first()} to ${years.last()}")
+            }
+            add("Songs" to if (missing > 0) "${tracks.size} (${downloaded.size} downloaded, $missing missing)" else "${tracks.size}")
+            tracks.sumOf { it.durationMs ?: 0L }.takeIf { it > 0 }?.let { add((if (missing > 0) "Length downloaded" else "Length") to formatDuration(it)) }
+            addFileSummary(downloaded)
+            add("Streams as" to (options.format?.let { "${it.uppercase()} at ${options.kbps} kbps (converted by Aurral)" } ?: "The original files"))
+        }
+        menu.show(name, listOf(MenuItem("Close", Icons.Close) {}), details)
+    }
+
     /** The long-press menu for a song. [list] and [index] let "Play from here" keep the rest. */
     fun trackMenu(track: Track, list: List<Track> = emptyList(), index: Int = -1) {
         val items = buildList {
@@ -110,12 +232,14 @@ class Actions(
                     toggleFavorite(track.favoriteId, track.title)
                 })
             }
-            if (track.streamPath == null && session.user?.canRequest == true && track.libraryTrackId == null) {
-                add(MenuItem("Add to Library", Icons.Download) { requestTrack(track) })
+            // Songs not in the Library, and Library songs whose file is missing.
+            if (track.streamPath == null && session.user?.canRequest == true) {
+                add(MenuItem(if (track.libraryTrackId == null) "Add to Library" else "Download", Icons.Download) { requestTrack(track) })
             }
             if (track.libraryAlbumId != null || track.albumMbid != null) add(MenuItem("Go to album", Icons.Album) { openAlbum(track) })
             if (track.libraryArtistId != null || track.artistMbid != null) add(MenuItem("Go to artist", Icons.Person) { openArtist(track) })
             if (index >= 0 && list.size > 1) add(MenuItem("Play from here", Icons.Play) { play(list, index) })
+            add(MenuItem("About", Icons.Info) { about(track) })
         }
         menu.show("${track.title} · ${track.artist}", items)
     }
@@ -143,4 +267,47 @@ fun rememberActions(): Actions {
     val nav = LocalNavigator.current
     val menu = LocalMenu.current
     return remember(app, api, session, player, nav, menu) { Actions(app, api, session, player, nav, menu) }
+}
+
+private val LOSSLESS = setOf("flac", "alac", "wav", "aif", "aiff", "ape", "wv", "wavpack", "dsf", "dff", "tta")
+private val LOSSY = setOf("mp3", "aac", "m4a", "ogg", "opus", "wma", "mpc")
+/** Codecs Aurral sends as a FLAC copy, which the stream label already says. */
+private val NEEDS_CONVERTING = setOf("alac", "ape", "wv", "wavpack", "dsf", "dff", "tta", "mpc", "wma", "aif", "aiff")
+
+private fun khz(hz: Int): String =
+    if (hz % 1000 == 0) "${hz / 1000} kHz" else "%.1f kHz".format(hz / 1000.0)
+
+private fun megabytes(bytes: Long): String =
+    if (bytes >= 1_000_000_000) "%.2f GB".format(bytes / 1e9) else "%.1f MB".format(bytes / 1e6)
+
+/** File types, quality, bitrate and size of [downloaded] songs, as album and artist About show them. */
+private fun MutableList<Pair<String, String>>.addFileSummary(downloaded: List<Track>) {
+    val formats = downloaded.mapNotNull { it.format?.takeIf { f -> f.isNotBlank() }?.lowercase() }.groupingBy { it }.eachCount()
+    if (formats.isNotEmpty()) {
+        add(
+            "File type" to formats.entries.sortedByDescending { it.value }.joinToString(", ") { (format, count) ->
+                val kind = when (format) {
+                    in LOSSLESS -> " (lossless)"
+                    in LOSSY -> " (lossy)"
+                    else -> ""
+                }
+                format.uppercase() + kind + if (formats.size > 1) " × $count" else ""
+            },
+        )
+    }
+    val qualities = downloaded.mapNotNull { track ->
+        listOfNotNull(track.bitDepth?.let { "$it-bit" }, track.sampleRateHz?.let(::khz)).joinToString(" / ").ifBlank { null }
+    }.groupingBy { it }.eachCount()
+    if (qualities.isNotEmpty()) {
+        add("Quality" to qualities.entries.sortedByDescending { it.value }.joinToString(", ") { (quality, count) ->
+            quality + if (qualities.size > 1) " × $count" else ""
+        })
+    }
+    val bitrates = downloaded.mapNotNull { it.bitrateKbps }
+    if (bitrates.isNotEmpty()) {
+        val low = bitrates.min()
+        val high = bitrates.max()
+        add("Bitrate" to if (low == high) "%,d kbps".format(low) else "%,d kbps average (%,d to %,d)".format(bitrates.average().toInt(), low, high))
+    }
+    downloaded.mapNotNull { it.fileSizeBytes }.takeIf { it.isNotEmpty() }?.sum()?.let { add("Size" to megabytes(it)) }
 }

@@ -27,7 +27,7 @@ It is a companion to [Aurral Pocket](https://github.com/dylfrancis/aurral-pocket
 
 - **Home**: resume the queue saved by any device, Your Radio, Shuffle Library, recently played and recently added albums, Made for you (daily mixes and discovery playlists), your flows and playlists, recommended artists, and playlists to explore.
 - **Library**: albums, artists, songs, playlists, genres and favorites, in grids that load as you scroll. Albums, artists and songs can be filtered to favorites and by status (monitored, not monitored, missing tracks) and sorted by name, artist, date added, last played, play count or release date; each tab keeps its choice between launches.
-- **Album and artist pages**: artist pages show the artist's picture over a banner. Play, shuffle, radio and favorite. For music that isn't in your Library you get the full discography, popular-song previews and similar artists, and you can request an album (if your account is allowed).
+- **Album and artist pages**: artist pages show the artist's picture over a banner, with what you own split into albums and singles and EPs. Play, shuffle, radio and favorite. An album with songs missing has a **Download missing** button, and **About** (ⓘ) shows file types, bitrates, quality and size. For music that isn't in your Library you get the full discography, popular-song previews and similar artists, and you can request an album (if your account is allowed).
 - **Search**: your Library first, then everything Aurral's metadata service can find.
 - **Discover**: your flows at the top (you can refresh one now), then Browse playlists by category, which you can play or save to your Library. Playlists you keep yourself are under Library → Playlists.
 - **Now Playing**: full-screen player with a progress bar you can seek, repeat, shuffle (on and off), favorite and radio from the current song. Lyrics and the queue open beside the player. Synced lyrics follow the song; you can scroll through them and jump the song to any line. The menu is hidden here and opens with **Left**.
@@ -131,7 +131,7 @@ The session token is sent only to the server you signed in to. The app keeps it 
 
 ## Using the remote
 
-- **OK** opens or plays. **Hold OK** on a song, album, artist or queue item for more: Play next, Add to queue, Start radio, favorites, Go to album or artist, and Add to Library.
+- **OK** opens or plays. **Hold OK** on a song, album, artist or queue item for more: Play next, Add to queue, Start radio, favorites, Go to album or artist, Add to Library, Download missing songs, and About (file type, bitrate, sample rate, bit depth and how it streams). Preview only appears when a song has one.
 - **Back** goes back. From a top-level page, Back returns to Home. **Left** from a page's edge opens the menu, on Now Playing too.
 - On Now Playing, select the progress bar, then press **Left** or **Right** to skip 10 seconds. **OK** on the playing song in a list pauses or resumes it.
 - In the lyrics, move onto a line to stop them following the song, and press **OK** to jump the song to that line. To follow the song again, press **Right** to the sync button beside the line, or press **Back**.
