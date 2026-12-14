@@ -127,6 +127,10 @@ Without this file, a release build is signed with the debug key of the computer 
 
 If a proxy in front of Aurral needs its own headers, such as Cloudflare Access service tokens, add them with **Proxy headers** before connecting. They go only to that server, and never follow a redirect to another host.
 
+### More than one person
+
+Several people can use the same TV. Add someone with **Settings → Switch user → Add another user**. Everyone stays signed in, so switching back needs no password. When more than one person is signed in, the app asks **Who's listening?** each time it opens, so everyone's plays and scrobbles go to their own account. Going back to the app from the now-playing card doesn't ask, so the music keeps playing.
+
 The session token is sent only to the server you signed in to. The app keeps it in its private storage. It isn't included in backups or copied to a new device, and other apps on the TV can control playback but can't change what plays.
 
 ## Using the remote

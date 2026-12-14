@@ -51,6 +51,9 @@ class AurralTvApp : Application(), SingletonImageLoader.Factory {
     /** The API of the signed-in server, or null while signed out. */
     val api: StateFlow<AurralApi?> = _api.asStateFlow()
 
+    /** Set when the app opens with more than one user saved, to ask who is listening. */
+    val askWhoIsListening = MutableStateFlow(false)
+
     /** Why the last session ended on its own, shown on the sign-in screen. */
     val signedOutReason = MutableStateFlow<String?>(null)
 
@@ -73,9 +76,41 @@ class AurralTvApp : Application(), SingletonImageLoader.Factory {
         cache.clear()
         favorites.clear()
         signedOutReason.value = null
+        // Signing in again as a saved user replaces the saved copy.
+        store.saveAccounts(store.accounts.value.filterNot { sameAccount(it, session) })
         store.saveSession(session)
         bind(session)
     }
+
+    /**
+     * Keeps the signed-in user on this TV and goes to the sign-in screen to add
+     * another. Their session stays open on the server, so switching back needs
+     * no password.
+     */
+    fun addUser() {
+        val current = store.session.value ?: return
+        keep(current)
+        _api.value = null
+        store.saveSession(null)
+        cache.clear()
+        favorites.clear()
+        signedOutReason.value = null
+    }
+
+    /** Switches to a user saved on this TV, keeping the one signed in now. */
+    fun switchTo(account: Session) {
+        store.session.value?.let { keep(it) }
+        signIn(account)
+    }
+
+    private fun keep(session: Session) {
+        if (session.user == null) return // A server without sign-in has no users to switch between.
+        store.saveAccounts(store.accounts.value.filterNot { sameAccount(it, session) } + session)
+    }
+
+    /** Whether two sessions are the same user on the same server. */
+    fun sameAccount(a: Session, b: Session): Boolean =
+        a.serverUrl == b.serverUrl && a.user?.id == b.user?.id && a.user?.username == b.user?.username
 
     /** Refreshes what the server says about itself and the user, keeping the session. */
     fun updateSession(transform: (Session) -> Session) {

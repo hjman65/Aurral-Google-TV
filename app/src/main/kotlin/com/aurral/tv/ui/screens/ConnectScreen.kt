@@ -190,6 +190,16 @@ fun ConnectScreen() {
                             { step = Step.Headers; error = null },
                         )
                     }
+                    // Users already signed in on this TV, so adding one can be undone.
+                    val accounts by app.store.accounts.collectAsState()
+                    if (accounts.isNotEmpty()) {
+                        Text("Or continue as", style = MaterialTheme.typography.titleMedium, color = AurralColors.Subtle, modifier = Modifier.padding(top = 12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            accounts.forEach { account ->
+                                ActionButton(account.user?.username ?: "User", Icons.Person, { app.switchTo(account) })
+                            }
+                        }
+                    }
                 }
                 Step.Headers -> {
                     Text("Proxy headers", style = MaterialTheme.typography.headlineSmall)

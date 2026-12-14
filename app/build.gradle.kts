@@ -24,8 +24,8 @@ android {
         applicationId = "com.aurral.tv"
         minSdk = 24
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.2.9"
+        versionCode = 14
+        versionName = "0.3.0"
     }
 
     signingConfigs {

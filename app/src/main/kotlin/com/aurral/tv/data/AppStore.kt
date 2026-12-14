@@ -46,6 +46,10 @@ class AppStore(private val prefs: SharedPreferences) {
     private val _session = MutableStateFlow(readSession())
     val session: StateFlow<Session?> = _session.asStateFlow()
 
+    private val _accounts = MutableStateFlow(readAccounts())
+    /** Other users signed in on this TV, kept so Settings can switch back to them without a password. */
+    val accounts: StateFlow<List<Session>> = _accounts.asStateFlow()
+
     private val _settings = MutableStateFlow(readSettings())
     val settings: StateFlow<PlaybackSettings> = _settings.asStateFlow()
 
@@ -68,6 +72,15 @@ class AppStore(private val prefs: SharedPreferences) {
 
     private fun readSession(): Session? = prefs.getString(KEY_SESSION, null)?.let {
         runCatching { AurralJson.decodeFromString(Session.serializer(), it) }.getOrNull()
+    }
+
+    private fun readAccounts(): List<Session> = prefs.getString(KEY_ACCOUNTS, null)?.let {
+        runCatching { AurralJson.decodeFromString<List<Session>>(it) }.getOrNull()
+    } ?: emptyList()
+
+    fun saveAccounts(accounts: List<Session>) {
+        prefs.edit().putString(KEY_ACCOUNTS, AurralJson.encodeToString(accounts)).apply()
+        _accounts.value = accounts
     }
 
     private fun readSettings(): PlaybackSettings {
@@ -98,5 +111,6 @@ class AppStore(private val prefs: SharedPreferences) {
         const val KEY_AUTOPLAY = "autoplay"
         const val KEY_ADDRESS = "lastAddress"
         const val KEY_LIBRARY_FILTERS = "libraryFilters"
+        const val KEY_ACCOUNTS = "accounts"
     }
 }

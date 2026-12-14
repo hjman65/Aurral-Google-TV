@@ -18,7 +18,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         player = PlayerController(this)
-        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_NOW_PLAYING, false)) nowPlayingRequests.intValue += 1
+        val fromNowPlaying = intent.getBooleanExtra(EXTRA_NOW_PLAYING, false)
+        if (savedInstanceState == null && fromNowPlaying) nowPlayingRequests.intValue += 1
+        // Opening the app (not returning to what is playing) asks who is listening when several users are saved.
+        if (savedInstanceState == null && !fromNowPlaying) {
+            val store = aurralApp.store
+            aurralApp.askWhoIsListening.value = store.session.value?.user != null && store.accounts.value.isNotEmpty()
+        }
         setContent {
             AurralTheme {
                 AppRoot(player = player, nowPlayingRequests = nowPlayingRequests.intValue)

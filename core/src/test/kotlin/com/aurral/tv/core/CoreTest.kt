@@ -14,6 +14,9 @@ class ServerAddressTest {
         assertTrue(compareVersions("v0.2.1", "0.2.1") == 0)
         assertTrue(compareVersions("0.2", "0.2.0") == 0)
         assertTrue(compareVersions("0.2.0", "0.2.1") < 0)
+        assertTrue(compareVersions("0.3.0-beta.1", "0.3.0") < 0)
+        assertTrue(compareVersions("0.3.0-beta.1", "0.2.9") > 0)
+        assertTrue(compareVersions("0.3.0-beta.2", "0.3.0-beta.1") > 0)
     }
 
     @Test fun `bare LAN address tries http first`() {

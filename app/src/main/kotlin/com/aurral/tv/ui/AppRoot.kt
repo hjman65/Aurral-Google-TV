@@ -93,6 +93,7 @@ import com.aurral.tv.ui.screens.DiscoverScreen
 import com.aurral.tv.ui.screens.SearchScreen
 import com.aurral.tv.ui.screens.SettingsPageScreen
 import com.aurral.tv.ui.screens.SettingsScreen
+import com.aurral.tv.ui.screens.WhoIsListeningScreen
 
 /** Signed out, the connect flow; signed in, the app. */
 @Composable
@@ -106,8 +107,11 @@ fun AppRoot(player: PlayerController, nowPlayingRequests: Int) {
         Box(Modifier.fillMaxSize().background(AurralColors.Background)) {
             val signedIn = session
             val currentApi = api
+            val askWho by app.askWhoIsListening.collectAsState()
             if (signedIn == null || currentApi == null) {
                 ConnectScreen()
+            } else if (askWho) {
+                WhoIsListeningScreen(signedIn) { app.askWhoIsListening.value = false }
             } else {
                 // Refresh what the server says about itself and this account; a
                 // session the server no longer knows signs out here.
