@@ -45,7 +45,7 @@ Aurral TV plays your [Aurral](https://github.com/lklynet/aurral) Library, flows 
 - **Activity**: downloads in progress and history.
 - **More than one person**: switch between users without signing out (see [below](#more-than-one-person)).
 - **Background playback**, controlled by the remote's media keys, the TV's media controls and Google Assistant.
-- **Scrobbling** to ListenBrainz or Koito, and Now Playing shown on the server.
+- **Scrobbling** to ListenBrainz or Koito, and Now Playing shown on the server. A song counts as played after half its length or 4 minutes, whichever comes first, the same as Pocket.
 - **Settings**: account and password, stream quality (original, or MP3, AAC or Opus), loudness levelling, autoplay, which rows Home shows, proxy headers, and Library scans for admins.
 - **Updates** from inside the app.
 - **Formats** Android can't play (ALAC, APE, WavPack, DSD and others) are streamed as FLAC when the server offers it.
@@ -83,6 +83,8 @@ Typing on the TV is easier with the Google TV app on your phone, which works as 
    adb connect <tv-ip>:5555
    adb install -r aurral-tv.apk
    ```
+
+On TVs with **Wireless debugging** instead, choose **Pair device with pairing code** there. Run `adb pair <tv-ip>:<pairing-port>` with the address and code the TV shows, then `adb connect` with the IP address and port listed under Wireless debugging.
 
 ### Updating
 
