@@ -182,6 +182,10 @@ AURRAL_TEST_URL=192.168.1.20:3001 AURRAL_TEST_USER=… AURRAL_TEST_PASSWORD=… 
 - Activity refreshes by polling rather than over Aurral's live socket.
 - English only.
 
+## How this was made
+
+Aurral TV was built with the help of AI (Anthropic's Claude), which wrote most of the code under my direction. I decide what goes in, test every change on a real Google TV before it's released, and review what ships. Automated tests run on every change. If you find a bug, please open an issue.
+
 ## License
 
 MIT; see [LICENSE](LICENSE). To report a security problem, see [SECURITY.md](SECURITY.md).
