@@ -23,6 +23,23 @@ A native Android TV and Google TV app for [Aurral](https://github.com/lklynet/au
 
 It is a companion to [Aurral Pocket](https://github.com/dylfrancis/aurral-pocket), the phone app, and follows the same rules: the same plays are recorded, favorites stay in sync, and both read and write the same saved play queue.
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/now-playing.png" alt="Now Playing: album art, song details, progress bar and playback buttons" width="860" />
+</p>
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/home.png" alt="Home: Start listening and Recently played" /></td>
+    <td><img src="docs/screenshots/library.png" alt="Library: albums with filters and sorting" /></td>
+  </tr>
+  <tr>
+    <td align="center">Home</td>
+    <td align="center">Library</td>
+  </tr>
+</table>
+
 ## Features
 
 - **Home**: resume the queue saved by any device, Your Radio, Shuffle Library, recently played and recently added albums, Made for you (daily mixes and discovery playlists), your flows and playlists, recommended artists, and playlists to explore.
