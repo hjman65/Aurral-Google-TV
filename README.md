@@ -13,15 +13,9 @@
 </p>
 
 > [!IMPORTANT]
-> **Unofficial project.** This app is not affiliated with, endorsed by or partnered with Aurral or Aurral Pocket in any way. All credit for Aurral goes to its developer, [lklynet](https://github.com/lklynet), and for Aurral Pocket to [dylfrancis](https://github.com/dylfrancis).
+> **Unofficial project.** This app is not affiliated with or endorsed by Aurral or Aurral Pocket. All credit for Aurral goes to [lklynet](https://github.com/lklynet), and for Aurral Pocket to [dylfrancis](https://github.com/dylfrancis).
 
-> **Sources**
-> - **Aurral** (the music server): [github.com/lklynet/aurral](https://github.com/lklynet/aurral)
-> - **Aurral Pocket** (the phone app): [github.com/dylfrancis/aurral-pocket](https://github.com/dylfrancis/aurral-pocket)
-
-A native Android TV and Google TV app for [Aurral](https://github.com/lklynet/aurral), the self-hosted music server. It plays your Aurral Library, flows and playlists on the TV and is driven entirely by the remote.
-
-It is a companion to [Aurral Pocket](https://github.com/dylfrancis/aurral-pocket), the phone app, and follows the same rules: the same plays are recorded, favorites stay in sync, and both read and write the same saved play queue.
+Aurral TV plays your [Aurral](https://github.com/lklynet/aurral) Library, flows and playlists on the TV, driven entirely by the remote. It works alongside [Aurral Pocket](https://github.com/dylfrancis/aurral-pocket), the phone app: plays are recorded the same way, favorites stay in sync, and both share the same saved play queue.
 
 ## Screenshots
 
@@ -42,145 +36,105 @@ It is a companion to [Aurral Pocket](https://github.com/dylfrancis/aurral-pocket
 
 ## Features
 
-- **Home**: resume the queue saved by any device, Your Radio, Shuffle Library, recently played and recently added albums, Made for you (daily mixes and discovery playlists), your flows and playlists, recommended artists, and playlists to explore.
-- **Library**: albums, artists, songs, playlists, genres and favorites, in grids that load as you scroll. Albums, artists and songs can be filtered to favorites and by status (monitored, not monitored, missing tracks) and sorted by name, artist, date added, last played, play count or release date; each tab keeps its choice between launches.
-- **Album and artist pages**: artist pages show the artist's picture over a banner, with what you own split into albums and singles and EPs. Play, shuffle, radio and favorite. An album with songs missing has a **Download missing** button, and **About** (ⓘ) shows file types, bitrates, quality and size. For music that isn't in your Library you get the full discography, popular-song previews and similar artists, and you can request an album (if your account is allowed).
-- **Search**: your Library first, then everything Aurral's metadata service can find.
-- **Discover**: your flows at the top (you can refresh one now), then Browse playlists by category, which you can play or save to your Library. Playlists you keep yourself are under Library → Playlists.
-- **Now Playing**: full-screen player with a progress bar you can seek, repeat, shuffle (on and off), favorite and radio from the current song. Lyrics and the queue open beside the player. Synced lyrics follow the song; you can scroll through them and jump the song to any line. The menu is hidden here and opens with **Left**.
-- **Activity**: downloads in progress and history, refreshed every 10 seconds.
-- **Background playback** through a Media3 `MediaSession`, so the TV's system media controls, Google Assistant transport commands and the remote's media keys all work.
-- **Settings** like Pocket's, for what applies on a TV:
-  - **Account**: your role and permissions, and changing your password.
-  - **Listening**: connect ListenBrainz or Koito for scrobbling, and set the listening history Aurral uses for recommendations.
-  - **Playback**: Autoplay (similar music from your Library when the queue runs out), stream quality (original, or MP3, AAC or Opus at a chosen bitrate on servers that convert), loudness levelling, and keeping the screen on while lyrics show.
-  - **Home screen**: which Discover rows Home shows, shared with the web app and Pocket.
-  - **Server**: Library scans (admins), and proxy headers.
-  - **About**: check for updates and install them from GitHub, and the licences of what the app is built with.
-- **Play reporting** like Pocket: a song counts as played after half its length or 4 minutes, whichever comes first, as source `google-tv`. Now Playing is shown on the server.
-- **Format fallback**: ALAC, APE, WavPack, DSD and other formats Android can't decode are streamed as FLAC copies when the server offers them.
+- **Home**: pick up the queue from any device, Your Radio, Shuffle Library, recently played and added albums, Made for you, your flows and playlists, and recommendations.
+- **Library**: albums, artists, songs, playlists, genres and favorites. Filter by favorites or status (monitored, not monitored, missing tracks) and sort by name, artist, date added, last played, play count or release date.
+- **Album and artist pages**: play, shuffle, radio and favorite. Download an album's missing songs, and see file types, bitrates and sizes. For music you don't have yet: the full discography, previews, similar artists and album requests (if your account allows them).
+- **Search**: your Library first, then everything Aurral can find.
+- **Discover**: your flows, and playlists by category to play or save.
+- **Now Playing**: seek, repeat, shuffle, favorite and radio, with the queue and synced lyrics beside the player.
+- **Activity**: downloads in progress and history.
+- **More than one person**: switch between users without signing out (see [below](#more-than-one-person)).
+- **Background playback**, controlled by the remote's media keys, the TV's media controls and Google Assistant.
+- **Scrobbling** to ListenBrainz or Koito, and Now Playing shown on the server.
+- **Settings**: account and password, stream quality (original, or MP3, AAC or Opus), loudness levelling, autoplay, which rows Home shows, proxy headers, and Library scans for admins.
+- **Updates** from inside the app.
+- **Formats** Android can't play (ALAC, APE, WavPack, DSD and others) are streamed as FLAC when the server offers it.
 
 ## Requirements
 
-- An Aurral server new enough to serve the app contract v2 (`GET /api/health/bootstrap` reports `api.version: 2`), with onboarding finished.
-- An Android TV or Google TV device running Android 7.0 (API 24) or later.
+- An Aurral server recent enough to offer its app API version 2, with setup finished.
+- A Google TV or Android TV device running Android 7.0 or later.
 
-## Installing on a Google TV
+## Installing
 
-The app isn't in the Play Store, so you install it yourself ("sideload" it). This works on Google TV devices (Chromecast with Google TV, Google TV Streamer, TVs with Google TV) and on Android TV 7.0 or later. The newest version is always at:
+The app isn't in the Play Store, so you install it yourself ("sideload" it). The newest version is always at:
 
 ```
 https://github.com/hjman65/Aurral-Google-TV/releases/latest/download/aurral-tv.apk
 ```
 
-### Option 1: with the Downloader app (no computer needed)
+Typing on the TV is easier with the Google TV app on your phone, which works as a keyboard.
 
-1. **Turn on Developer options.** On the TV, open **Settings → System → About**, scroll to **Android TV OS build**, and press **OK** on it seven times, until it says you are a developer.
-2. **Install Downloader.** Open the Play Store on the TV (or the **Apps** tab), search for **Downloader** by AFTVnews, and install it.
-3. **Download the app.** Open Downloader, allow it to access files if asked, select the address box and type the link above. Typing is easier with the Google TV app on your phone, which works as a keyboard. Press **Go**.
-4. **Allow the install.** The first time, the TV says Downloader isn't allowed to install apps. Choose **Settings**, turn on **Downloader**, then press **Back**.
-5. **Install.** Choose **Install**, then **Done**. Downloader offers to delete the downloaded file; you can.
-6. **Open it.** **Aurral TV** is now in your apps. To pin it to the home screen, go to **Apps**, hold **OK** on Aurral TV and choose **Add to favorites**.
+### With the Downloader app (no computer needed)
 
-If your TV's menus differ, the setting from step 4 is usually under **Settings → Apps → Security & restrictions → Unknown sources** (or **Install unknown apps**).
+1. **Turn on Developer options.** On the TV, open **Settings → System → About**, scroll to **Android TV OS build**, and press **OK** on it seven times.
+2. **Install Downloader** by AFTVnews from the Play Store.
+3. **Download the app.** Open Downloader, type the link above in the address box, and press **Go**.
+4. **Allow the install.** The first time, the TV says Downloader isn't allowed to install apps. Choose **Settings**, turn on **Downloader**, then press **Back**. On some TVs this is under **Settings → Apps → Security & restrictions → Unknown sources**.
+5. **Install**, then open **Aurral TV** from your apps. To pin it to the home screen, hold **OK** on it and choose **Add to favorites**.
 
-### Option 2: from a computer, with adb
+### From a computer, with adb
 
-1. Turn on Developer options as in step 1 above, then in **Settings → System → Developer options** turn on **USB debugging** (on some TVs, **Network debugging** or **Wireless debugging**).
-2. Find the TV's IP address under **Settings → Network & Internet**, tapping your network.
-3. On the computer, with [Android platform-tools](https://developer.android.com/tools/releases/platform-tools) installed, download the APK from the link above and run:
+1. Turn on Developer options as above, then turn on **USB debugging** (or **Network debugging**) in **Settings → System → Developer options**.
+2. Find the TV's IP address under **Settings → Network & Internet**.
+3. With [Android platform-tools](https://developer.android.com/tools/releases/platform-tools) installed, download the APK and run the commands below. When the TV asks to allow debugging, choose **Allow**.
 
    ```sh
    adb connect <tv-ip>:5555
    adb install -r aurral-tv.apk
    ```
 
-4. The first time, the TV asks whether to allow USB debugging from this computer: choose **Allow**.
-
-On TVs with Wireless debugging, pair first with the code the TV shows: `adb pair <tv-ip>:<pairing-port>`, then `adb connect` with the port it lists.
-
 ### Updating
 
-From 0.2.2 on, go to **Settings → About → Check for updates**. If there's a newer release, the row changes to **Update to …**: press it to download the update from GitHub and open Android's installer. The first time, Android asks you to allow Aurral TV to install apps: allow it, go back, and press the row again. From 0.2.6 on, the app also checks when it opens and every few hours while it runs, and shows a short notice in the top-left corner when an update is out; it downloads only when you press the row, only this repository's release, and refuses a file that isn't Aurral TV, isn't newer or isn't signed with the same key.
-
-You can also install a newer version the same way as the first time, from the same link. Either way it replaces the old one and keeps your sign-in and settings.
-
-## Building
-
-You need JDK 17 and the Android SDK with platform 37 (Android Studio installs both).
-
-```sh
-./gradlew :app:assembleDebug          # app/build/outputs/apk/debug/app-debug.apk
-./gradlew :app:assembleRelease        # minified release build
-```
-
-To install it on a TV, turn on Developer options and network debugging on the TV, then run:
-
-```sh
-adb connect <tv-ip>:5555
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-```
-
-The debug build installs alongside a release build as `com.aurral.tv.debug`.
-
-### Signing a release
-
-Create `keystore.properties` in the project root. It is git-ignored.
-
-```properties
-storeFile=release.jks
-storePassword=…
-keyAlias=…
-keyPassword=…
-```
-
-Without this file, a release build is signed with the debug key of the computer that built it. It installs, but a later build from another computer won't install over it. Keep `release.jks` and its passwords safe: every future release must be signed with the same key to update the app in place.
+The app checks for updates when it opens and shows a notice when one is out. To install it, go to **Settings → About** and press **Update to …**. The first time, Android asks you to allow Aurral TV to install apps: allow it, go back, and press the row again. The update keeps your sign-in and settings, and the app only installs updates from this repository that are signed with the same key.
 
 ## Signing in
 
-1. Enter the server's address, for example `192.168.1.20:3001`, `aurral.example.com` or a Tailscale name. Addresses on your network (and Tailscale names) are tried over `http`, then `https`. Anything else is tried over `https` only, so your password is never sent unencrypted across the internet by accident; to use plain `http` with such a server anyway, type `http://` before the address. A reverse-proxy path such as `example.com/aurral` works too.
-2. Sign in with your Aurral username and password. Typing is easier with the Google TV app on your phone, which acts as a keyboard.
-3. On servers with pairing turned on, you can enter a pairing code instead. Pairing is also the way to sign in to servers that only allow single sign-on (OIDC).
+1. Enter the server's address, for example `192.168.1.20:3001`, `aurral.example.com` or a Tailscale name. A path such as `example.com/aurral` works too. Addresses on your own network are tried over `http`, then `https`; anything else uses `https` only, unless you type `http://` yourself.
+2. Sign in with your Aurral username and password, or with a pairing code on servers that offer it. Servers that only allow single sign-on need a pairing code.
 
-If a proxy in front of Aurral needs its own headers, such as Cloudflare Access service tokens, add them with **Proxy headers** before connecting. They go only to that server, and never follow a redirect to another host.
+If a proxy in front of Aurral needs its own headers, such as Cloudflare Access service tokens, add them with **Proxy headers** before connecting.
+
+Your session is kept in the app's private storage and is sent only to your server. It isn't included in backups.
 
 ### More than one person
 
 Several people can use the same TV. Add someone with **Settings → Switch user → Add another user**. Everyone stays signed in, so switching back needs no password. When more than one person is signed in, the app asks **Who's listening?** each time it opens, so everyone's plays and scrobbles go to their own account. Going back to the app from the now-playing card doesn't ask, so the music keeps playing.
 
-The session token is sent only to the server you signed in to. The app keeps it in its private storage. It isn't included in backups or copied to a new device, and other apps on the TV can control playback but can't change what plays.
-
 ## Using the remote
 
-- **OK** opens or plays. **Hold OK** on a song, album, artist or queue item for more: Play next, Add to queue, Start radio, favorites, Go to album or artist, Add to Library, Download missing songs, and About (file type, bitrate, sample rate, bit depth and how it streams). Preview only appears when a song has one.
-- **Back** goes back. From a top-level page, Back returns to Home. **Left** from a page's edge opens the menu, on Now Playing too.
-- On Now Playing, select the progress bar, then press **Left** or **Right** to skip 10 seconds. **OK** on the playing song in a list pauses or resumes it.
-- In the lyrics, move onto a line to stop them following the song, and press **OK** to jump the song to that line. To follow the song again, press **Right** to the sync button beside the line, or press **Back**.
+- **OK** opens or plays. **Hold OK** on a song, album, artist or queue item for more options, such as Play next, Add to queue, Start radio and Go to artist.
+- **Back** goes back; from a top-level page it returns to Home. **Left** from a page's edge opens the menu.
+- On Now Playing, select the progress bar and press **Left** or **Right** to skip 10 seconds.
+- In the lyrics, press **OK** on a line to jump to it. Press **Back** to follow the song again.
 
-## Project layout
+## Known limitations
+
+- Requests, flows, playlists and server settings are created and edited in Aurral's web app. The TV app plays them, refreshes flows, saves playlists and requests music.
+- English only.
+
+## Development
+
+You need JDK 17 and the Android SDK with platform 37 (Android Studio installs both).
+
+```sh
+./gradlew :app:assembleDebug     # debug build, installs alongside the release as com.aurral.tv.debug
+./gradlew :app:assembleRelease   # release build
+./gradlew :core:test             # tests
+```
 
 | Module | What it is |
 | --- | --- |
-| `core` | Plain Kotlin/JVM: the Aurral API client, models, the mapping from Library and playlist rows to playable tracks, server-address handling and the play-counting rule. It builds and tests with only a JDK. |
-| `app` | The Android TV app: Jetpack Compose for TV, Media3 (ExoPlayer and MediaSession), Coil 3 and OkHttp. |
+| `core` | Plain Kotlin: the Aurral API client, models, server addresses and play counting. Builds and tests with only a JDK. |
+| `app` | The TV app: Jetpack Compose for TV, Media3, Coil and OkHttp. |
 
-## Tests
-
-```sh
-./gradlew :core:test
-```
-
-Most tests run against a mock server. `LiveServerTest` also runs against a real Aurral server when you give it one, and is skipped otherwise. Use a test account: it records a play, saves the play queue and toggles a favorite.
+Most tests run against a mock server. `LiveServerTest` also runs against a real server if you give it one; use a test account, since it records a play, saves the queue and toggles a favorite:
 
 ```sh
 AURRAL_TEST_URL=192.168.1.20:3001 AURRAL_TEST_USER=… AURRAL_TEST_PASSWORD=… ./gradlew :core:test
 ```
 
-## Known limitations
-
-- Requests, flows, playlists and server settings are created and edited in Aurral's web app. The TV app plays them, refreshes flows, saves Browse playlists and requests albums or songs.
-- Activity refreshes by polling rather than over Aurral's live socket.
-- English only.
+To sign a release, create a git-ignored `keystore.properties` in the project root with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. Without it, release builds use your debug key, and can't update a copy signed with another key.
 
 ## How this was made
 
@@ -192,4 +146,4 @@ MIT; see [LICENSE](LICENSE). To report a security problem, see [SECURITY.md](SEC
 
 ## Credits
 
-Aurral and its logo are by [lklynet](https://github.com/lklynet/aurral) under the MIT License. The launcher icon and TV banner are made from that logo; its licence notice, and those of the libraries the app is built with, are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and in the app under **Settings → About → Licences**. This is an unofficial client and isn't endorsed by the Aurral project.
+Aurral and its logo are by [lklynet](https://github.com/lklynet/aurral) under the MIT License. The app's icon and TV banner are made from that logo. Its licence, and those of the libraries the app uses, are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and in the app under **Settings → About → Licences**.
