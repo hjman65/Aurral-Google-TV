@@ -1,6 +1,8 @@
 package com.aurral.tv.data
 
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.aurral.tv.core.AurralApi
 
 /**
@@ -9,29 +11,31 @@ import com.aurral.tv.core.AurralApi
  * refuses them.
  */
 class Favorites {
-    private val ids = mutableStateListOf<String>()
+    /** A set, since every song row on screen looks itself up. */
+    private var ids by mutableStateOf(emptySet<String>())
 
     operator fun contains(id: String?): Boolean = id != null && id in ids
 
     suspend fun load(api: AurralApi) {
         runCatching { api.favoriteIds() }.onSuccess {
-            ids.clear()
-            ids.addAll(it)
+            ids = it
         }
     }
 
     /** Stars or unstars [id]. Returns the new state, or throws when the server refused. */
     suspend fun toggle(api: AurralApi, id: String): Boolean {
         val starred = id !in ids
-        if (starred) ids.add(id) else ids.remove(id)
+        ids = if (starred) ids + id else ids - id
         try {
             api.setFavorite(listOf(id), starred)
         } catch (e: Exception) {
-            if (starred) ids.remove(id) else ids.add(id)
+            ids = if (starred) ids - id else ids + id
             throw e
         }
         return starred
     }
 
-    fun clear() = ids.clear()
+    fun clear() {
+        ids = emptySet()
+    }
 }

@@ -101,7 +101,9 @@ Your session is kept in the app's private storage and is sent only to your serve
 
 ### More than one person
 
-Several people can use the same TV. Add someone with **Settings → Switch user → Add another user**. Everyone stays signed in, so switching back needs no password. When more than one person is signed in, the app asks **Who's listening?** each time it opens, so everyone's plays and scrobbles go to their own account. Going back to the app from the now-playing card doesn't ask, so the music keeps playing.
+Several people can use the same TV. Add someone with **Switch user → Add another user**, at the bottom of the side menu or in Settings. Everyone stays signed in, so switching back needs no password. When more than one person is signed in, the app asks **Who's listening?** each time it opens, so everyone's plays and scrobbles go to their own account. Going back to the app from the now-playing card doesn't ask, so the music keeps playing.
+
+If you run a separate Aurral server for each Library, choose **Switch user → Add user on another server** and enter the other server's address. Users on every server are listed together, with their server's address, so changing servers is the same as changing users.
 
 ## Using the remote
 

@@ -65,7 +65,7 @@ class AppStore(private val prefs: SharedPreferences) {
         prefs.edit().putString(KEY_LIBRARY_FILTERS, AurralJson.encodeToString(libraryFilters)).apply()
     }
 
-    /** The last server address typed, offered again after signing out. */
+    /** The address of the last server used, offered again after signing out. */
     var lastAddress: String
         get() = prefs.getString(KEY_ADDRESS, "") ?: ""
         set(value) = prefs.edit().putString(KEY_ADDRESS, value).apply()

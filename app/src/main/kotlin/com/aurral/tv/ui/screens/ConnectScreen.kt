@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -59,7 +60,9 @@ fun ConnectScreen() {
     val scope = rememberCoroutineScope()
     val signedOutReason by app.signedOutReason.collectAsState()
 
-    var address by rememberSaveable { mutableStateOf(app.store.lastAddress) }
+    val addingServer by app.addingServer.collectAsState()
+
+    var address by rememberSaveable { mutableStateOf(if (app.addingServer.value) "" else app.store.lastAddress) }
     var username by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
@@ -76,7 +79,6 @@ fun ConnectScreen() {
     val codeFocus = remember { FocusRequester() }
 
     fun finish(serverUrl: String, boot: Bootstrap, login: LoginResponse?) {
-        app.store.lastAddress = address.trim()
         app.signIn(
             Session(
                 serverUrl = serverUrl,
@@ -167,9 +169,13 @@ fun ConnectScreen() {
         Column(Modifier.weight(1.1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             when (step) {
                 Step.Address -> {
-                    Text("Connect to your server", style = MaterialTheme.typography.headlineSmall)
+                    Text(if (addingServer) "Add another server" else "Connect to your server", style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        "The address you open Aurral at, like 192.168.1.20:3001 or music.example.com.",
+                        if (addingServer) {
+                            "For a separate Library on a second Aurral server. Enter its address, like 192.168.1.20:3002, then sign in. After that, change between servers with Switch user."
+                        } else {
+                            "The address you open Aurral at, like 192.168.1.20:3001 or music.example.com."
+                        },
                         style = MaterialTheme.typography.bodyLarge,
                         color = AurralColors.Subtle,
                     )
@@ -194,9 +200,11 @@ fun ConnectScreen() {
                     val accounts by app.store.accounts.collectAsState()
                     if (accounts.isNotEmpty()) {
                         Text("Or continue as", style = MaterialTheme.typography.titleMedium, color = AurralColors.Subtle, modifier = Modifier.padding(top = 12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        val severalServers = accounts.distinctBy { it.serverUrl }.size > 1
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             accounts.forEach { account ->
-                                ActionButton(account.user?.username ?: "User", Icons.Person, { app.switchTo(account) })
+                                val label = if (severalServers && account.user != null) "${account.displayName} · ${account.address}" else account.displayName
+                                ActionButton(label, Icons.Person, { app.switchTo(account) })
                             }
                         }
                     }

@@ -163,6 +163,7 @@ fun TextInput(
     val fieldModifier = modifier
         .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
         .onFocusChanged { focused = it.isFocused }
+        .clearOfKeyboard()
     val textStyle = MaterialTheme.typography.titleMedium.copy(color = AurralColors.Text)
     val cursor = SolidColor(AurralColors.Brand)
     val keyboard = KeyboardOptions(

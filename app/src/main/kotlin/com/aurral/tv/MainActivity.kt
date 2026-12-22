@@ -23,7 +23,7 @@ class MainActivity : ComponentActivity() {
         // Opening the app (not returning to what is playing) asks who is listening when several users are saved.
         if (savedInstanceState == null && !fromNowPlaying) {
             val store = aurralApp.store
-            aurralApp.askWhoIsListening.value = store.session.value?.user != null && store.accounts.value.isNotEmpty()
+            aurralApp.askWhoIsListening.value = store.session.value != null && store.accounts.value.isNotEmpty()
         }
         setContent {
             AurralTheme {

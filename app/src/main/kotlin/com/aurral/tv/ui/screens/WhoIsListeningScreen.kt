@@ -50,6 +50,7 @@ fun WhoIsListeningScreen(current: Session, onDone: () -> Unit) {
     val player = LocalPlayer.current
     val accounts by app.store.accounts.collectAsState()
     val people = listOf(current) + accounts
+    val severalServers = accounts.any { it.serverUrl != current.serverUrl }
     val firstFocus = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
@@ -68,8 +69,8 @@ fun WhoIsListeningScreen(current: Session, onDone: () -> Unit) {
             items(people, key = { "${it.serverUrl}|${it.user?.id}|${it.user?.username}" }) { person ->
                 val isCurrent = person === current
                 PersonTile(
-                    name = person.user?.username ?: "User",
-                    detail = person.serverUrl.takeIf { it != current.serverUrl }?.substringAfter("://"),
+                    name = person.displayName,
+                    detail = person.address.takeIf { severalServers && person.user != null },
                     icon = Icons.Person,
                     modifier = if (isCurrent) Modifier.focusRequester(firstFocus) else Modifier,
                 ) {
@@ -83,7 +84,8 @@ fun WhoIsListeningScreen(current: Session, onDone: () -> Unit) {
             item("add") {
                 PersonTile(name = "Add user", detail = null, icon = Icons.Add) {
                     player.stop()
-                    app.addUser()
+                    // Without sign-in here, another user can only be on another server.
+                    app.addUser(otherServer = current.user == null)
                     onDone()
                 }
             }

@@ -46,6 +46,12 @@ data class Session(
     val headers: Map<String, String> = emptyMap(),
 ) {
     fun hasFeature(name: String): Boolean = name in features
+
+    /** The server's address without its scheme, as people know it. */
+    val address: String get() = serverUrl.substringAfter("://")
+
+    /** Who this is on the TV: the username, or the server's address when it has no sign-in. */
+    val displayName: String get() = user?.username?.takeIf { it.isNotBlank() } ?: address
 }
 
 class ApiException(
@@ -89,6 +95,17 @@ fun defaultHttpClient(userAgent: String, session: () -> Session?): OkHttpClient 
         }
         .addNetworkInterceptor(AuthInterceptor(session))
         .build()
+
+/**
+ * A client that authenticates as [session] in place of the one this client was
+ * made with, sharing its connections. Requests still running when the listener
+ * switches user keep going out as the user who started them.
+ */
+fun OkHttpClient.forSession(session: () -> Session?): OkHttpClient =
+    newBuilder().apply {
+        networkInterceptors().removeAll { it is AuthInterceptor }
+        addNetworkInterceptor(AuthInterceptor(session))
+    }.build()
 
 /**
  * A client that also sends [headers] to [hosts], once per hop, for a server
@@ -212,9 +229,10 @@ class AurralApi(
     internal suspend inline fun <reified B, reified T> send(method: String, path: String, body: B): T =
         decode(call(method, path, body = AurralJson.encodeToString(serializer<B>(), body)))
 
+    /** Reads JSON off the caller's thread: a long answer read on the main thread would hold up the screen. */
     @PublishedApi
-    internal inline fun <reified T> decode(text: String): T = try {
-        AurralJson.decodeFromString(serializer<T>(), text.ifBlank { "{}" })
+    internal suspend inline fun <reified T> decode(text: String): T = try {
+        withContext(Dispatchers.Default) { AurralJson.decodeFromString(serializer<T>(), text.ifBlank { "{}" }) }
     } catch (e: IllegalArgumentException) {
         throw ApiException(200, "The server sent data this app doesn't understand.")
     }

@@ -1,0 +1,8 @@
+# Compiled ahead of time once installed, so a screen's first showing isn't run
+# through the interpreter. Compose and the other AndroidX libraries bring their own.
+HSPLcom/aurral/tv/**->**(**)**
+Lcom/aurral/tv/**;
+HSPLcoil3/**->**(**)**
+Lcoil3/**;
+HSPLkotlinx/serialization/**->**(**)**
+Lkotlinx/serialization/**;

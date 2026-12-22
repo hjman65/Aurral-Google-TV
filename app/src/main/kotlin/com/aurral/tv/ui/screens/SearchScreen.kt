@@ -15,14 +15,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import com.aurral.tv.core.CatalogAlbum
+import com.aurral.tv.core.CatalogArtist
 import com.aurral.tv.core.CatalogSearch
 import com.aurral.tv.core.LibrarySearch
+import com.aurral.tv.core.LibrarySearchAlbum
+import com.aurral.tv.core.LibrarySearchArtist
+import com.aurral.tv.core.LibrarySearchPlaylist
 import com.aurral.tv.core.Track
 import com.aurral.tv.core.releaseGroupCoverPath
 import com.aurral.tv.core.toTrack
@@ -30,6 +36,7 @@ import com.aurral.tv.data.friendly
 import com.aurral.tv.ui.AurralColors
 import com.aurral.tv.ui.Icons
 import com.aurral.tv.ui.LocalApi
+import com.aurral.tv.ui.LocalApp
 import com.aurral.tv.ui.LocalNavigator
 import com.aurral.tv.ui.LocalSession
 import com.aurral.tv.ui.components.EmptyView
@@ -42,62 +49,141 @@ import com.aurral.tv.ui.components.TextInput
 import com.aurral.tv.ui.components.TrackRow
 import com.aurral.tv.ui.nav.Route
 import com.aurral.tv.ui.rememberActions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-private data class Results(val query: String, val library: LibrarySearch?, val catalog: CatalogSearch?, val error: String?)
+/** What a search found, sorted into what the screen shows. */
+private data class Results(
+    val query: String,
+    val libraryTracks: List<Track>,
+    val ownedArtists: List<LibrarySearchArtist>,
+    val ownedAlbums: List<LibrarySearchAlbum>,
+    val playlists: List<LibrarySearchPlaylist>,
+    val newArtists: List<CatalogArtist>,
+    val newAlbums: List<CatalogAlbum>,
+    val newTracks: List<Track>,
+    /** False while only the Library has answered. */
+    val complete: Boolean,
+    val catalogFailed: Boolean,
+    val catalogUnavailable: Boolean,
+    val error: String?,
+) {
+    val isEmpty: Boolean
+        get() = libraryTracks.isEmpty() && ownedArtists.isEmpty() && ownedAlbums.isEmpty() && playlists.isEmpty() &&
+            newArtists.isEmpty() && newAlbums.isEmpty() && newTracks.isEmpty()
+}
+
+/** Sorts the answers off the main thread, once, so drawing the screen only reads them. */
+private suspend fun resultsOf(query: String, library: LibrarySearch?, catalog: CatalogSearch?, complete: Boolean, error: String? = null): Results =
+    withContext(Dispatchers.Default) {
+        val found = catalog?.takeIf { it.status != "unavailable" }
+        val ownedArtists = library?.artists.orEmpty()
+        val ownedNames = ownedArtists.mapTo(HashSet()) { it.name.lowercase() }
+        Results(
+            query = query,
+            libraryTracks = library?.tracks.orEmpty().map { it.toTrack() },
+            ownedArtists = ownedArtists,
+            ownedAlbums = library?.albums.orEmpty(),
+            playlists = library?.playlists.orEmpty(),
+            newArtists = found?.artists.orEmpty().filter { !it.inLibrary && it.name.lowercase() !in ownedNames },
+            newAlbums = found?.albums.orEmpty().filter { !it.inLibrary && it.id != null },
+            newTracks = found?.tracks.orEmpty().filter { !it.inLibrary }.map { it.toTrack() },
+            complete = complete,
+            catalogFailed = catalog == null,
+            catalogUnavailable = catalog?.status == "unavailable",
+            error = error,
+        )
+    }
 
 @Composable
 fun SearchScreen() {
+    val app = LocalApp.current
     val api = LocalApi.current
     val nav = LocalNavigator.current
     val session = LocalSession.current
     val actions = rememberActions()
-    var text by rememberSaveable { mutableStateOf("") }
-    var results by remember { mutableStateOf<Results?>(null) }
+    // Read only by the field, so typing doesn't redraw the results.
+    val text = rememberSaveable { mutableStateOf("") }
+    fun cacheKey(query: String) = "${api.serverUrl}|search|$query"
+    // Coming back from an album shows the results at once while they refresh.
+    var results by remember { mutableStateOf(app.cache.get<Results>(cacheKey(text.value.trim()))?.first) }
     var searching by remember { mutableStateOf(false) }
     val field = remember { FocusRequester() }
 
-    // Searches once typing pauses; the remote's keyboard is slow, so the pause is short.
-    LaunchedEffect(text) {
-        val q = text.trim()
-        if (q.length < 2) {
-            results = null
+    // The Library is searched on every character. The wider catalog, which asks
+    // a service on the internet, waits for a moment's pause.
+    LaunchedEffect(api) {
+        val scope = this
+        var typed = 0
+        var shown = 0 // Which character's results are on screen, so a slow older answer can't replace a newer one.
+        var lastCatalog: CatalogSearch? = null
+        val running = ArrayDeque<Job>()
+        snapshotFlow { text.value.trim() }.collectLatest { q ->
+            val turn = ++typed
+            if (q.isEmpty()) {
+                shown = turn
+                lastCatalog = null
+                results = null
+                searching = false
+                return@collectLatest
+            }
+            app.cache.get<Results>(cacheKey(q))?.let {
+                shown = turn
+                results = it.first
+            }
+            searching = true
+            // Started outside this block, which the next character cancels: typing
+            // faster than the server answers still shows results along the way.
+            val library = scope.async { runCatching { api.searchLibrary(q) } }
+            running.addLast(library)
+            while (running.size > 3) running.removeFirst().cancel()
+            scope.launch {
+                val lib = library.await().getOrNull() ?: return@launch
+                // The last catalog results stay until the new ones come, so the page doesn't jump at each character.
+                val partial = resultsOf(q, lib, lastCatalog.takeIf { q.length > 1 }, complete = false)
+                if (turn > shown) {
+                    shown = turn
+                    results = partial
+                }
+            }
+            if (q.length > 1) {
+                delay(300)
+                val catalog = runCatching { api.searchCatalog(q) }.getOrNull()
+                val lib = library.await()
+                val all = resultsOf(q, lib.getOrNull(), catalog, complete = true, error = lib.exceptionOrNull()?.friendly())
+                if (all.error == null && !all.catalogFailed) app.cache.put(cacheKey(q), all)
+                lastCatalog = catalog
+                shown = turn
+                results = all
+            } else {
+                library.await()
+            }
             searching = false
-            return@LaunchedEffect
         }
-        delay(400)
-        searching = true
-        results = coroutineScope {
-            val library = async { runCatching { api.searchLibrary(q) } }
-            val catalog = async { runCatching { api.searchCatalog(q) } }
-            val lib = library.await()
-            val cat = catalog.await()
-            Results(q, lib.getOrNull(), cat.getOrNull(), lib.exceptionOrNull()?.friendly())
-        }
-        searching = false
     }
-    LaunchedEffect(Unit) { if (text.isEmpty()) runCatching { field.requestFocus() } }
+    LaunchedEffect(Unit) { if (text.value.isEmpty()) runCatching { field.requestFocus() } }
 
     val r = results
-    val libraryTracks = r?.library?.tracks.orEmpty().map { it.toTrack() }
-    val ownedArtists = r?.library?.artists.orEmpty()
-    val ownedAlbums = r?.library?.albums.orEmpty()
-    val playlists = r?.library?.playlists.orEmpty()
-    val catalog = r?.catalog?.takeIf { it.status != "unavailable" }
-    val ownedArtistNames = ownedArtists.map { it.name.lowercase() }.toSet()
-    val newArtists = catalog?.artists.orEmpty().filter { !it.inLibrary && it.name.lowercase() !in ownedArtistNames }
-    val newAlbums = catalog?.albums.orEmpty().filter { !it.inLibrary && it.id != null }
-    val newTracks: List<Track> = catalog?.tracks.orEmpty().filter { !it.inLibrary }.map { it.toTrack() }
-    val nothing = r != null && libraryTracks.isEmpty() && ownedArtists.isEmpty() && ownedAlbums.isEmpty() && playlists.isEmpty() &&
-        newArtists.isEmpty() && newAlbums.isEmpty() && newTracks.isEmpty()
+    // Nothing to show so far, but the search isn't over.
+    val waiting = r == null || (!r.complete && r.isEmpty)
+    val libraryTracks = r?.libraryTracks.orEmpty()
+    val ownedArtists = r?.ownedArtists.orEmpty()
+    val ownedAlbums = r?.ownedAlbums.orEmpty()
+    val playlists = r?.playlists.orEmpty()
+    val newArtists = r?.newArtists.orEmpty()
+    val newAlbums = r?.newAlbums.orEmpty()
+    val newTracks = r?.newTracks.orEmpty()
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 28.dp, bottom = 48.dp)) {
         item("field") {
             TextInput(
-                value = text,
-                onValueChange = { text = it },
+                value = text.value,
+                onValueChange = { text.value = it },
                 placeholder = "Songs, albums, artists, playlists",
                 imeAction = ImeAction.Search,
                 focusRequester = field,
@@ -106,8 +192,8 @@ fun SearchScreen() {
             )
         }
         when {
-            r == null && searching -> item("loading") { Loading(Modifier.padding(32.dp), "Searching…") }
-            r == null -> item("hint") {
+            waiting && searching -> item("loading") { Loading(Modifier.padding(32.dp), "Searching…") }
+            waiting -> item("hint") {
                 EmptyView(
                     "Search Aurral",
                     "Your Library first, then everything Aurral can find for you." +
@@ -115,13 +201,13 @@ fun SearchScreen() {
                     Modifier.padding(top = 48.dp),
                 )
             }
-            r.error != null && r.catalog == null -> item("error") { EmptyView("Search didn't work", r.error, Modifier.padding(top = 48.dp)) }
-            nothing -> item("none") { EmptyView("Nothing found for “${r.query}”", modifier = Modifier.padding(top = 48.dp)) }
+            r.error != null && r.catalogFailed -> item("error") { EmptyView("Search didn't work", r.error, Modifier.padding(top = 48.dp)) }
+            r.complete && r.isEmpty -> item("none") { EmptyView("Nothing found for “${r.query}”", modifier = Modifier.padding(top = 48.dp)) }
         }
 
         if (libraryTracks.isNotEmpty()) {
             item("songs-title") { SectionTitle("Songs in your Library", Modifier.padding(horizontal = ScreenPadding)) }
-            itemsIndexed(libraryTracks.take(8), key = { _, t -> "s:${t.key}" }) { index, track ->
+            itemsIndexed(libraryTracks.take(8), key = { _, t -> "s:${t.key}" }, contentType = { _, _ -> "song" }) { index, track ->
                 Box(Modifier.padding(start = ScreenPadding - 14.dp, end = ScreenPadding)) {
                     TrackRow(
                         track,
@@ -134,7 +220,7 @@ fun SearchScreen() {
             }
         }
         if (ownedArtists.isNotEmpty() || newArtists.isNotEmpty()) {
-            item("artists") {
+            item("artists", contentType = "shelf") {
                 Shelf("Artists") {
                     items(ownedArtists, key = { "own:${it.id}:${it.libraryId}" }) { artist ->
                         MediaCard(
@@ -155,7 +241,7 @@ fun SearchScreen() {
             }
         }
         if (ownedAlbums.isNotEmpty() || newAlbums.isNotEmpty()) {
-            item("albums") {
+            item("albums", contentType = "shelf") {
                 Shelf("Albums") {
                     items(ownedAlbums, key = { "own:${it.libraryId}" }) { album ->
                         MediaCard(
@@ -185,7 +271,7 @@ fun SearchScreen() {
             }
         }
         if (playlists.isNotEmpty()) {
-            item("playlists") {
+            item("playlists", contentType = "shelf") {
                 Shelf("Playlists") {
                     items(playlists, key = { it.id }) { playlist ->
                         MediaCard(
@@ -204,7 +290,7 @@ fun SearchScreen() {
             item("catsongs-title") {
                 SectionTitle("More songs", Modifier.padding(horizontal = ScreenPadding))
             }
-            itemsIndexed(newTracks.take(8), key = { _, t -> "c:${t.key}" }) { _, track ->
+            itemsIndexed(newTracks.take(8), key = { _, t -> "c:${t.key}" }, contentType = { _, _ -> "song" }) { _, track ->
                 Box(Modifier.padding(start = ScreenPadding - 14.dp, end = ScreenPadding)) {
                     TrackRow(
                         track,
@@ -217,7 +303,7 @@ fun SearchScreen() {
                 }
             }
         }
-        if (r != null && r.catalog?.status == "unavailable") {
+        if (r?.catalogUnavailable == true) {
             item("offline") {
                 Text(
                     "Aurral's metadata service is unreachable, so only your Library was searched.",

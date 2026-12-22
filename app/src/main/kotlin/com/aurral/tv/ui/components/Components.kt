@@ -79,6 +79,8 @@ val ScreenPadding = 48.dp
 /** The side menu's strip when it is closed; screens start this far in. */
 val RailWidth = 80.dp
 
+private val ArtworkBackground = Brush.linearGradient(listOf(AurralColors.SurfaceHigh, AurralColors.Surface))
+
 /** Artwork that falls back to an icon on a dark gradient while it loads or when there is none. */
 @Composable
 fun Artwork(
@@ -93,7 +95,7 @@ fun Artwork(
     Box(
         modifier
             .clip(shape)
-            .background(Brush.linearGradient(listOf(AurralColors.SurfaceHigh, AurralColors.Surface))),
+            .background(ArtworkBackground),
         contentAlignment = Alignment.Center,
     ) {
         Icon(placeholder, contentDescription = null, tint = AurralColors.Tertiary, modifier = Modifier.fillMaxSize(0.34f))

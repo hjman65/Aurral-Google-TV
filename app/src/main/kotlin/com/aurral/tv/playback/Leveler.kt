@@ -23,7 +23,7 @@ import kotlin.math.roundToInt
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class Leveler(private val app: AurralTvApp, private val player: ExoPlayer) : Player.Listener {
-    /** Aurral's answers by stream path: a measurement, or null for none. */
+    /** Aurral's answers by stream address, since two servers can share a path: a measurement, or null for none. */
     private val measured = HashMap<String, Double?>()
     private val asking = HashSet<String>()
     private var enhancer: LoudnessEnhancer? = null
@@ -55,7 +55,8 @@ class Leveler(private val app: AurralTvApp, private val player: ExoPlayer) : Pla
         val path = MediaItems.track(player.currentMediaItem)?.streamPath
         // A preview clip has no measurement.
         if (path == null) return setGain(1.0)
-        if (measured.containsKey(path)) setGain(gainFor(measured[path], settings)) else setGain(1.0)
+        val key = keyOf(path)
+        if (measured.containsKey(key)) setGain(gainFor(measured[key], settings)) else setGain(1.0)
         // Ask about this song and the next, so the next starts at its level.
         ask(path)
         if (player.hasNextMediaItem()) {
@@ -64,19 +65,22 @@ class Leveler(private val app: AurralTvApp, private val player: ExoPlayer) : Pla
     }
 
     private fun ask(path: String) {
-        if (measured.containsKey(path) || !asking.add(path)) return
         val api = app.api.value ?: return
+        val key = keyOf(path)
+        if (measured.containsKey(key) || !asking.add(key)) return
         app.scope.launch {
             try {
-                measured[path] = api.streamLoudness(path)
+                measured[key] = api.streamLoudness(path)
             } finally {
-                asking.remove(path)
+                asking.remove(key)
             }
-            if (MediaItems.track(player.currentMediaItem)?.streamPath == path) {
-                setGain(gainFor(measured[path], app.store.settings.value))
+            if (MediaItems.track(player.currentMediaItem)?.streamPath == path && keyOf(path) == key) {
+                setGain(gainFor(measured[key], app.store.settings.value))
             }
         }
     }
+
+    private fun keyOf(path: String): String = "${app.api.value?.serverUrl}|$path"
 
     private fun gainFor(lufs: Double?, settings: PlaybackSettings): Double {
         if (lufs == null) return 1.0

@@ -3,6 +3,7 @@
 package com.aurral.tv.ui
 
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.unit.Density
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -69,6 +70,7 @@ import com.aurral.tv.playback.PlayerController
 import com.aurral.tv.ui.components.Artwork
 import com.aurral.tv.ui.components.FocusScreen
 import com.aurral.tv.ui.components.FocusReturn
+import com.aurral.tv.ui.components.KeyboardLift
 import com.aurral.tv.ui.components.LocalFocusReturn
 import com.aurral.tv.ui.components.MenuDialog
 import com.aurral.tv.ui.components.MenuHost
@@ -94,6 +96,7 @@ import com.aurral.tv.ui.screens.SearchScreen
 import com.aurral.tv.ui.screens.SettingsPageScreen
 import com.aurral.tv.ui.screens.SettingsScreen
 import com.aurral.tv.ui.screens.WhoIsListeningScreen
+import com.aurral.tv.ui.screens.switchUserMenu
 
 /** Signed out, the connect flow; signed in, the app. */
 @Composable
@@ -109,7 +112,7 @@ fun AppRoot(player: PlayerController, nowPlayingRequests: Int) {
             val currentApi = api
             val askWho by app.askWhoIsListening.collectAsState()
             if (signedIn == null || currentApi == null) {
-                ConnectScreen()
+                KeyboardLift { ConnectScreen() }
             } else if (askWho) {
                 WhoIsListeningScreen(signedIn) { app.askWhoIsListening.value = false }
             } else {
@@ -130,12 +133,16 @@ fun AppRoot(player: PlayerController, nowPlayingRequests: Int) {
                         }
                     }
                 }
-                val nav = rememberNavigator()
-                LaunchedEffect(nowPlayingRequests) {
-                    if (nowPlayingRequests > 0 && player.hasQueue) nav.push(Route.NowPlaying)
-                }
-                CompositionLocalProvider(LocalApi provides currentApi, LocalSession provides signedIn, LocalNavigator provides nav) {
-                    AppShell(nav, player)
+                // Another user or server starts afresh at Home: open screens hold
+                // ids that mean something else, or nothing, on the new one.
+                androidx.compose.runtime.key(signedIn.serverUrl, signedIn.user?.username) {
+                    val nav = rememberNavigator()
+                    LaunchedEffect(nowPlayingRequests) {
+                        if (nowPlayingRequests > 0 && player.hasQueue) nav.push(Route.NowPlaying)
+                    }
+                    CompositionLocalProvider(LocalApi provides currentApi, LocalSession provides signedIn, LocalNavigator provides nav) {
+                        AppShell(nav, player)
+                    }
                 }
             }
             MenuDialog(menu)
@@ -225,7 +232,7 @@ private fun AppShell(nav: Navigator, player: PlayerController) {
                         }
                     }
                     .focusGroup(),
-                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                verticalArrangement = CenteredWithLastAtBottom,
             ) {
                 // The playing song grows into the menu when playback starts and
                 // keeps its last look while it shrinks away.
@@ -268,10 +275,34 @@ private fun AppShell(nav: Navigator, player: PlayerController) {
                         modifier = Modifier.focusRequester(sectionFocus.getValue(section.route)),
                     )
                 }
+                // Last, so it sits at the bottom of the menu.
+                DrawerEntry(selected = false, label = "Switch user", icon = Icons.Person, onClick = switchUserMenu())
             }
         },
     ) {
-        Box(Modifier.fillMaxSize().padding(start = if (fullScreen) 0.dp else RailWidth)) { content() }
+        Box(Modifier.fillMaxSize().padding(start = if (fullScreen) 0.dp else RailWidth)) { KeyboardLift(content) }
+    }
+}
+
+/**
+ * Centres the side menu's entries on the screen with the last one at the
+ * bottom, moving the rest up only when a playing song leaves too little room.
+ */
+private object CenteredWithLastAtBottom : Arrangement.Vertical {
+    override val spacing = 8.dp
+
+    override fun Density.arrange(totalSize: Int, sizes: IntArray, outPositions: IntArray) {
+        if (sizes.isEmpty()) return
+        val gap = spacing.roundToPx()
+        val last = sizes.lastIndex
+        val bottom = totalSize - sizes[last]
+        val group = sizes.sum() - sizes[last] + gap * (last - 1).coerceAtLeast(0)
+        var y = ((totalSize - group) / 2).coerceAtMost(bottom - gap - group).coerceAtLeast(0)
+        for (i in 0 until last) {
+            outPositions[i] = y
+            y += sizes[i] + gap
+        }
+        outPositions[last] = bottom
     }
 }
 

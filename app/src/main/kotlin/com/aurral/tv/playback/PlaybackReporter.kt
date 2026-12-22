@@ -9,6 +9,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import com.aurral.tv.AurralTvApp
 import com.aurral.tv.core.AurralApi
 import com.aurral.tv.core.PlayTracker
+import com.aurral.tv.core.Session
 import com.aurral.tv.core.Track
 import com.aurral.tv.core.toTrack
 import kotlinx.coroutines.Job
@@ -32,9 +33,24 @@ class PlaybackReporter(private val app: AurralTvApp, private val player: ExoPlay
     private var ticks = 0
     private var extending = false
     private var flushing = false
-    private val pending = ArrayDeque<Pair<Track, Long>>()
+    private val pending = ArrayDeque<Play>()
 
-    private val api: AurralApi? get() = app.api.value
+    /** Whose queue this is. The player hears of a switch after the app has made it, so the app's user may already be the next one. */
+    private var owner: Owner? = null
+
+    private data class Owner(val session: Session, val api: AurralApi)
+    private class Play(val track: Track, val at: Long, val owner: Owner)
+
+    private val api: AurralApi? get() = owner?.let(::apiOf)
+
+    /** The app's API while [owner] is signed in, which may be a newer sign-in, otherwise the one they had. */
+    private fun apiOf(owner: Owner): AurralApi =
+        app.api.value?.takeIf { app.store.session.value?.let { app.sameAccount(it, owner.session) } == true } ?: owner.api
+
+    private fun currentOwner(): Owner? {
+        val session = app.store.session.value ?: return null
+        return app.api.value?.let { Owner(session, it) }
+    }
 
     fun start() {
         player.addListener(this)
@@ -66,22 +82,23 @@ class PlaybackReporter(private val app: AurralTvApp, private val player: ExoPlay
     }
 
     private fun recordPlay(track: Track, playedAt: Long) {
-        pending.addLast(track to playedAt)
+        pending.addLast(Play(track, playedAt, owner ?: return))
         while (pending.size > 100) pending.removeFirst()
         flush()
     }
 
-    /** Sends held plays oldest first; a play that can't be sent waits for the next one. */
+    /** Sends held plays oldest first; a user's play that can't be sent waits, with their later ones, for the next. */
     private fun flush() {
-        val api = api ?: return
         if (flushing) return
         flushing = true
         app.scope.launch {
             try {
-                while (pending.isNotEmpty()) {
-                    val (track, at) = pending.first()
-                    if (runCatching { api.recordPlay(track, at, SOURCE) }.isFailure) return@launch
-                    pending.removeFirstOrNull()
+                for (owner in pending.map { it.owner }.distinct()) {
+                    while (true) {
+                        val play = pending.firstOrNull { it.owner == owner } ?: break
+                        if (runCatching { apiOf(owner).recordPlay(play.track, play.at, SOURCE) }.isFailure) break
+                        pending.remove(play)
+                    }
                 }
             } finally {
                 flushing = false
@@ -113,6 +130,7 @@ class PlaybackReporter(private val app: AurralTvApp, private val player: ExoPlay
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         tracker = PlayTracker()
+        if (mediaItem != null) currentOwner()?.let { owner = it }
         if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) saveQueue()
         extendWithRadio()
     }
@@ -149,7 +167,8 @@ class PlaybackReporter(private val app: AurralTvApp, private val player: ExoPlay
                 val more = api.radio(trackIds = seeds, exclude = exclude, limit = 20)
                 val options = MediaItems.options(app)
                 val items = more.map { MediaItems.build(it.toTrack(), api, options, fromRadio = true) }
-                if (items.isNotEmpty()) {
+                // The queue may have been cleared for another user meanwhile.
+                if (items.isNotEmpty() && player.mediaItemCount > 0 && app.api.value === api) {
                     val ended = player.playbackState == Player.STATE_ENDED
                     player.addMediaItems(items)
                     if (ended) {

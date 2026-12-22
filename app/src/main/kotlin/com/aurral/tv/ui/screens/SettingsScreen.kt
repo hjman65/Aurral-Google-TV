@@ -148,35 +148,16 @@ fun SettingsScreen() {
                 opensPage = true,
             )
         }
-        if (user != null) {
-            item("switchuser") {
-                val accounts by app.store.accounts.collectAsState()
-                SettingRow(
-                    "Switch user",
-                    value = accounts.size.takeIf { it > 0 }?.let { if (it == 1) "1 other user" else "$it other users" },
-                    body = "Change to another person's Aurral account on this TV. You stay signed in, so switching back needs no password.",
-                    icon = Icons.Person,
-                    onClick = {
-                        menu.show(
-                            "Switch from ${user.username}",
-                            accounts.map { account ->
-                                val name = account.user?.username ?: "User"
-                                MenuItem(if (account.serverUrl == session.serverUrl) name else "$name · ${account.serverUrl.substringAfter("://")}", Icons.Person) {
-                                    player.stop()
-                                    app.switchTo(account)
-                                }
-                            } + listOf(
-                                MenuItem("Add another user", Icons.Add) {
-                                    player.stop()
-                                    app.addUser()
-                                },
-                                MenuItem("Cancel", null) {},
-                            ),
-                        )
-                    },
-                    focusKey = "settings:switchuser",
-                )
-            }
+        item("switchuser") {
+            val accounts by app.store.accounts.collectAsState()
+            SettingRow(
+                "Switch user",
+                value = accounts.size.takeIf { it > 0 }?.let { if (it == 1) "1 other user" else "$it other users" },
+                body = "Change to another person's Aurral account, on this server or another one. You stay signed in, so switching back needs no password.",
+                icon = Icons.Person,
+                onClick = switchUserMenu(),
+                focusKey = "settings:switchuser",
+            )
         }
         item("signout") {
             SettingRow(

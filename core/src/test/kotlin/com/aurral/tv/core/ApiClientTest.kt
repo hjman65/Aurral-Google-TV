@@ -42,6 +42,24 @@ class ApiClientTest {
         assertNull(other.takeRequest().headers["Authorization"])
     }
 
+    @Test fun `a client for a session keeps its user after switching to another server`() {
+        val first = Session(base(), "first")
+        session = first
+        val bound = http.forSession { first }
+        session = Session(other.url("/").toString().trimEnd('/'), "second")
+        server.enqueue(MockResponse(body = "ok"))
+        other.enqueue(MockResponse(body = "ok"))
+        bound.newCall(Request.Builder().url(server.url("/api/play-queue")).build()).execute().close()
+        bound.newCall(Request.Builder().url(other.url("/api/play-queue")).build()).execute().close()
+        assertEquals("Bearer first", server.takeRequest().headers["Authorization"])
+        assertNull(other.takeRequest().headers["Authorization"])
+    }
+
+    @Test fun `a session is named by its user, or its address without sign-in`() {
+        assertEquals("sam", Session("http://192.168.1.20:3001", "t", User(username = "sam")).displayName)
+        assertEquals("192.168.1.20:3002", Session("http://192.168.1.20:3002").displayName)
+    }
+
     @Test fun `errors carry Aurral's message and code`() = runTest {
         session = Session(base(), "t")
         server.enqueue(MockResponse(code = 401, body = """{"error":"reauth_required","message":"Confirm your password"}"""))

@@ -5,6 +5,7 @@ import android.content.Context
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
+import coil3.bitmapFactoryMaxParallelism
 import coil3.disk.DiskCache
 import coil3.disk.directory
 import coil3.memory.MemoryCache
@@ -13,12 +14,14 @@ import coil3.request.crossfade
 import com.aurral.tv.core.AurralApi
 import com.aurral.tv.core.Session
 import com.aurral.tv.core.defaultHttpClient
+import com.aurral.tv.core.forSession
 import com.aurral.tv.data.AppStore
 import com.aurral.tv.data.Favorites
 import com.aurral.tv.data.QueryCache
 import com.aurral.tv.ui.components.Toaster
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,6 +57,11 @@ class AurralTvApp : Application(), SingletonImageLoader.Factory {
     /** Set when the app opens with more than one user saved, to ask who is listening. */
     val askWhoIsListening = MutableStateFlow(false)
 
+    /** Set while adding a user whose Library is on another Aurral server, so the sign-in screen asks for its address. */
+    val addingServer = MutableStateFlow(false)
+
+    private var favoritesJob: Job? = null
+
     /** Why the last session ended on its own, shown on the sign-in screen. */
     val signedOutReason = MutableStateFlow<String?>(null)
 
@@ -64,18 +72,27 @@ class AurralTvApp : Application(), SingletonImageLoader.Factory {
     }
 
     private fun bind(session: Session) {
-        val api = AurralApi(http, session.serverUrl)
+        // Signs its requests as this session even after a switch, with any
+        // proxy headers changed in Settings since.
+        val client = http.forSession {
+            store.session.value?.takeIf { it.serverUrl == session.serverUrl && it.token == session.token } ?: session
+        }
+        val api = AurralApi(client, session.serverUrl)
         api.onUnauthorized = {
-            scope.launch { signOut(remote = false, reason = "Your session on ${session.serverUrl} ended. Sign in again.") }
+            // A late answer to a user switched away from mustn't sign out the current one.
+            scope.launch { if (_api.value === api) signOut(remote = false, reason = "Your session on ${session.serverUrl} ended. Sign in again.") }
         }
         _api.value = api
-        scope.launch { favorites.load(api) }
+        favoritesJob?.cancel()
+        favoritesJob = scope.launch { favorites.load(api) }
     }
 
     fun signIn(session: Session) {
         cache.clear()
         favorites.clear()
         signedOutReason.value = null
+        addingServer.value = false
+        store.lastAddress = session.serverUrl
         // Signing in again as a saved user replaces the saved copy.
         store.saveAccounts(store.accounts.value.filterNot { sameAccount(it, session) })
         store.saveSession(session)
@@ -85,11 +102,14 @@ class AurralTvApp : Application(), SingletonImageLoader.Factory {
     /**
      * Keeps the signed-in user on this TV and goes to the sign-in screen to add
      * another. Their session stays open on the server, so switching back needs
-     * no password.
+     * no password. With [otherServer], the new user is on a different Aurral
+     * server, as when each Library has its own.
      */
-    fun addUser() {
+    fun addUser(otherServer: Boolean = false) {
         val current = store.session.value ?: return
         keep(current)
+        favoritesJob?.cancel()
+        addingServer.value = otherServer
         _api.value = null
         store.saveSession(null)
         cache.clear()
@@ -97,14 +117,13 @@ class AurralTvApp : Application(), SingletonImageLoader.Factory {
         signedOutReason.value = null
     }
 
-    /** Switches to a user saved on this TV, keeping the one signed in now. */
+    /** Switches to a user saved on this TV, on whichever server they are, keeping the one signed in now. */
     fun switchTo(account: Session) {
         store.session.value?.let { keep(it) }
         signIn(account)
     }
 
     private fun keep(session: Session) {
-        if (session.user == null) return // A server without sign-in has no users to switch between.
         store.saveAccounts(store.accounts.value.filterNot { sameAccount(it, session) } + session)
     }
 
@@ -122,6 +141,7 @@ class AurralTvApp : Application(), SingletonImageLoader.Factory {
         val api = _api.value
         if (_api.value == null && store.session.value == null) return
         if (remote && store.session.value?.token != null) runCatching { api?.logout() }
+        favoritesJob?.cancel()
         _api.value = null
         store.saveSession(null)
         cache.clear()
@@ -139,6 +159,8 @@ class AurralTvApp : Application(), SingletonImageLoader.Factory {
                     .maxSizeBytes(256L * 1024 * 1024)
                     .build()
             }
+            // Decoding covers on every core of a TV leaves none to draw the screen with.
+            .bitmapFactoryMaxParallelism(2)
             .crossfade(true)
             .build()
 }
