@@ -171,6 +171,7 @@ class Actions(
                     )
                     if (parts.isNotEmpty()) add("Playing now" to parts.joinToString(" · "))
                 }
+                app.audioOutput?.let { add("Sent to Android" to it) }
             }
         }
         menu.show(track.title, listOf(MenuItem("Close", Icons.Close) {}), details)

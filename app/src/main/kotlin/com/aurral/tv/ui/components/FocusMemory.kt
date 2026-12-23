@@ -25,8 +25,19 @@ import kotlinx.coroutines.delay
  */
 class FocusMemory(var key: String?) {
     internal var settled = false
+    /** Goes up each time the search for somewhere to put focus begins again. */
+    internal var starts by mutableIntStateOf(0)
     internal var primary: FocusRequester? = null
     internal var last: FocusRequester? = null
+
+    /** Has the primary item take focus again, as on a first visit. */
+    fun startOver() {
+        key = null
+        last = null
+        primary = null
+        settled = false
+        starts += 1
+    }
 
     companion object {
         val saver: Saver<FocusMemory, String> = Saver(save = { it.key ?: "" }, restore = { FocusMemory(it.ifEmpty { null }) })
@@ -54,13 +65,13 @@ fun FocusScreen(content: @Composable () -> Unit) {
     val memory = rememberSaveable(saver = FocusMemory.saver) { FocusMemory(null) }
     // When the remembered item no longer exists, as after a refresh, the
     // primary item takes focus so the remote always has somewhere to start.
-    LaunchedEffect(memory) {
-        delay(700)
+    LaunchedEffect(memory, memory.starts) {
+        delay(if (memory.starts == 0) 700 else 50)
         // The primary item may arrive with data that is still loading.
         repeat(30) {
             if (memory.settled) return@LaunchedEffect
             val primary = memory.primary
-            if (primary != null && runCatching { primary.requestFocus() }.isSuccess) {
+            if (primary != null && runCatching { primary.requestFocus() }.getOrDefault(false)) {
                 memory.settled = true
                 return@LaunchedEffect
             }

@@ -39,23 +39,30 @@ class PlayerController(private val context: Context) : Player.Listener {
         private set
     var isPlaying by mutableStateOf(false)
         private set
+    /** Whether play was last asked for rather than pause, from here or a phone. Loading between songs doesn't change it. */
+    var playRequested by mutableStateOf(false)
+        private set
     var isBuffering by mutableStateOf(false)
         private set
     var queue by mutableStateOf<List<Track>>(emptyList())
+        private set
+    /** Names each entry of [queue], in step with it: a song queued twice has two. */
+    var entryIds by mutableStateOf<List<String>>(emptyList())
         private set
     var index by mutableIntStateOf(0)
         private set
     var repeatMode by mutableIntStateOf(Player.REPEAT_MODE_OFF)
         private set
     /** Whether what is up next is shuffled. Turning it off puts it back in order. */
-    var shuffled by mutableStateOf(false)
-        private set
+    val shuffled: Boolean get() = context.aurralApp.queueOrder.shuffled
 
-    // The queue's order before it was shuffled, as media ids, to put it back.
-    private var unshuffledOrder: Map<String, Int> = emptyMap()
     var durationMs by mutableLongStateOf(0L)
         private set
     var error by mutableStateOf<String?>(null)
+        private set
+
+    /** Goes up at every jump within the queue or a song, wherever it was asked for. */
+    var jumps by mutableIntStateOf(0)
         private set
 
     val hasQueue: Boolean get() = current != null
@@ -84,10 +91,15 @@ class PlayerController(private val context: Context) : Player.Listener {
 
     private fun sync(timeline: Boolean) {
         val c = controller ?: return
-        if (timeline) queue = (0 until c.mediaItemCount).mapNotNull { MediaItems.track(c.getMediaItemAt(it)) }
+        if (timeline) {
+            val entries = c.items().mapNotNull { item -> MediaItems.track(item)?.let { MediaItems.entryId(item) to it } }
+            entryIds = entries.map { it.first }
+            queue = entries.map { it.second }
+        }
         current = MediaItems.track(c.currentMediaItem)
         index = c.currentMediaItemIndex
         isPlaying = c.isPlaying
+        playRequested = c.playWhenReady
         isBuffering = c.playbackState == Player.STATE_BUFFERING
         repeatMode = c.repeatMode
         durationMs = c.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: current?.durationMs ?: 0L
@@ -95,6 +107,8 @@ class PlayerController(private val context: Context) : Player.Listener {
 
     override fun onEvents(player: Player, events: Player.Events) {
         sync(timeline = events.contains(Player.EVENT_TIMELINE_CHANGED))
+        if (events.contains(Player.EVENT_POSITION_DISCONTINUITY)) jumps += 1
+        if (error == CONNECTION_LOST && player.playbackState == Player.STATE_READY) error = null
     }
 
     override fun onPlayerError(error: PlaybackException) {
@@ -105,7 +119,7 @@ class PlayerController(private val context: Context) : Player.Listener {
             PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS if preview && notFound -> "No preview of this song was found."
             PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "The server wouldn't send that song."
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Lost the connection to the server."
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> CONNECTION_LOST
             else -> "Couldn't play that song."
         }
     }
@@ -127,6 +141,12 @@ class PlayerController(private val context: Context) : Player.Listener {
         error = null
     }
 
+    /** The player, for something asked for on the TV itself: whoever was working it from a phone no longer is. */
+    private fun take(): MediaController? {
+        context.aurralApp.controlledFrom.value = null
+        return controller
+    }
+
     private fun items(tracks: List<Track>, fromRadio: Boolean = false): List<MediaItem> {
         val app = context.aurralApp
         val api = app.api.value
@@ -139,53 +159,46 @@ class PlayerController(private val context: Context) : Player.Listener {
      * them once, up front, so the queue shows what plays next.
      */
     fun play(tracks: List<Track>, start: Int = 0, shuffle: Boolean = false, startPositionMs: Long = 0) {
-        val c = controller ?: return
+        val c = take() ?: return
         val playable = tracks.filter { it.isPlayable }
         if (playable.isEmpty()) return
         val first = tracks.getOrNull(start)?.takeIf { it.isPlayable }
-        val ordered = if (shuffle) playable.shuffled() else playable
-        val startIndex = if (shuffle) 0 else first?.let { ordered.indexOf(it) }?.coerceAtLeast(0) ?: 0
         error = null
-        c.shuffleModeEnabled = false
-        shuffled = shuffle
-        // A shuffled start can be put back in the order it was given in.
-        unshuffledOrder = if (shuffle) orderOf(playable.map { it.key }) else emptyMap()
-        c.setMediaItems(items(ordered), startIndex, startPositionMs)
-        c.prepare()
-        c.play()
+        val items = items(playable)
+        val startIndex = if (shuffle) 0 else playable.indexOf(first).coerceAtLeast(0)
+        context.aurralApp.queueOrder.play(c, items, if (shuffle) items.shuffled() else null, startIndex, startPositionMs)
     }
 
     /** Plays [tracks] after the current song. */
     fun playNext(tracks: List<Track>) {
-        val c = controller ?: return
+        val c = take() ?: return
         if (c.mediaItemCount == 0) return play(tracks)
         c.addMediaItems(c.currentMediaItemIndex + 1, items(tracks))
     }
 
     fun enqueue(tracks: List<Track>) {
-        val c = controller ?: return
+        val c = take() ?: return
         if (c.mediaItemCount == 0) return play(tracks)
         c.addMediaItems(items(tracks))
     }
 
     fun toggle() {
-        val c = controller ?: return
-        if (c.playbackState == Player.STATE_IDLE) c.prepare()
-        if (c.playbackState == Player.STATE_ENDED) c.seekTo(0, 0)
-        if (c.isPlaying) c.pause() else c.play()
+        val c = take() ?: return
+        // Waiting for the server counts as playing, as its button shows.
+        if (c.isPlaying || context.aurralApp.waitingForServer.value) c.pause() else c.playOn()
     }
 
     fun next() {
-        controller?.takeIf { it.hasNextMediaItem() }?.seekToNextMediaItem()
+        take()?.takeIf { it.hasNextMediaItem() }?.seekToNextMediaItem()
     }
 
     /** Back to the start of the song, or to the previous one in its first seconds. */
     fun previous() {
-        controller?.seekToPrevious()
+        take()?.seekToPrevious()
     }
 
     fun skipTo(queueIndex: Int) {
-        val c = controller ?: return
+        val c = take() ?: return
         if (queueIndex !in 0 until c.mediaItemCount) return
         c.seekTo(queueIndex, 0)
         c.play()
@@ -193,17 +206,19 @@ class PlayerController(private val context: Context) : Player.Listener {
 
     /** Jumps to [positionMs] in the current song and plays from there. */
     fun seekTo(positionMs: Long) {
-        val c = controller ?: return
+        val c = take() ?: return
         val duration = c.duration.takeIf { it != C.TIME_UNSET } ?: Long.MAX_VALUE
         c.seekTo(positionMs.coerceIn(0, duration))
         if (!c.isPlaying) c.play()
     }
 
-    fun seekBy(deltaMs: Long) {
-        val c = controller ?: return
-        val duration = c.duration.takeIf { it != C.TIME_UNSET } ?: return
-        c.seekTo((c.currentPosition + deltaMs).coerceIn(0, duration))
+    /** Moves to [positionMs] in the current song, which stays paused if it was. */
+    fun moveTo(positionMs: Long) {
+        take()?.seekTo(positionMs.coerceAtLeast(0))
     }
+
+    /** Whether the song can be moved within: not before it has loaded, nor in a stream that only runs forward. */
+    val canMove: Boolean get() = controller?.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) == true
 
     fun position(): Long = controller?.currentPosition ?: 0L
 
@@ -213,55 +228,47 @@ class PlayerController(private val context: Context) : Player.Listener {
      * still to come back in the order they had; songs added since go last.
      */
     fun toggleShuffle() {
-        val c = controller ?: return
-        val from = c.currentMediaItemIndex + 1
-        val upcoming = (from until c.mediaItemCount).map { c.getMediaItemAt(it) }
-        if (!shuffled) {
-            unshuffledOrder = orderOf((0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId })
-            if (upcoming.size >= 2) c.replaceMediaItems(from, c.mediaItemCount, upcoming.shuffled())
-            shuffled = true
-        } else {
-            val restored = upcoming.sortedBy { unshuffledOrder[it.mediaId] ?: Int.MAX_VALUE }
-            if (upcoming.size >= 2) c.replaceMediaItems(from, c.mediaItemCount, restored)
-            shuffled = false
-        }
-    }
-
-    private fun orderOf(ids: List<String>): Map<String, Int> {
-        val order = HashMap<String, Int>()
-        ids.forEachIndexed { index, id -> order.putIfAbsent(id, index) }
-        return order
+        val c = take() ?: return
+        context.aurralApp.queueOrder.setShuffled(c, !shuffled)
     }
 
     fun cycleRepeat() {
-        val c = controller ?: return
-        c.repeatMode = when (c.repeatMode) {
-            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-            else -> Player.REPEAT_MODE_OFF
-        }
+        take()?.cycleRepeat()
     }
 
     fun removeAt(queueIndex: Int) {
-        val c = controller ?: return
+        val c = take() ?: return
         if (queueIndex in 0 until c.mediaItemCount && queueIndex != c.currentMediaItemIndex) c.removeMediaItem(queueIndex)
     }
 
+    /** Moves an entry still to come to [to], which stays after the current song. */
+    fun move(from: Int, to: Int) {
+        val c = take() ?: return
+        val upcoming = c.currentMediaItemIndex + 1 until c.mediaItemCount
+        if (from != to && from in upcoming && to in upcoming) c.moveMediaItem(from, to)
+    }
+
+    /** Takes out everything after the current song, which plays on. */
+    fun clearUpcoming() {
+        take()?.replaceUpcoming(emptyList())
+    }
+
     fun stop() {
-        controller?.run {
+        take()?.run {
             stop()
             clearMediaItems()
         }
-        shuffled = false
-        unshuffledOrder = emptyMap()
+        context.aurralApp.queueOrder.clear()
     }
 }
+
+private const val CONNECTION_LOST = "Lost the connection to the server."
 
 /** The playing position, read twice a second while the caller is on screen. */
 @Composable
 fun rememberPlaybackPosition(player: PlayerController): Long {
     var position by remember { mutableLongStateOf(player.position()) }
-    LaunchedEffect(player.current?.key, player.isPlaying) {
+    LaunchedEffect(player.current?.key, player.isPlaying, player.jumps) {
         while (true) {
             position = player.position()
             delay(if (player.isPlaying) 500 else 1_000)

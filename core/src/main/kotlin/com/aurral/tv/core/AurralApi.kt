@@ -9,6 +9,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -30,6 +31,9 @@ import java.util.concurrent.TimeUnit
 
 /** The app contract version this client is built against. */
 const val SUPPORTED_API_VERSION = 2
+
+/** The most songs Aurral sends in a page of a Library queue. */
+const val LIBRARY_QUEUE_PAGE = 100
 
 /** A signed-in server: its origin, and the session token when auth is on. */
 @Serializable
@@ -392,6 +396,30 @@ class AurralApi(
             put("limit", limit.coerceIn(1, 100))
         },
     ).tracks
+
+    /**
+     * A page of the Library songs a web player's [spec] picks, such as every
+     * favorite, newest first. Shuffled, Aurral draws at random, leaving out
+     * [exclude]; in order, the page starts at [offset].
+     */
+    suspend fun libraryQueue(spec: JsonObject, shuffle: Boolean, offset: Int, exclude: List<String>): QueueTracksResponse =
+        send(
+            "POST",
+            "library/tracks/queue",
+            buildJsonObject {
+                for (name in listOf("source", "query", "genre", "status", "artistId", "favorite", "sort")) {
+                    spec[name]?.takeIf { it !is JsonNull }?.let { put(name, it) }
+                }
+                put("shuffle", shuffle)
+                put("limit", LIBRARY_QUEUE_PAGE)
+                if (shuffle) {
+                    if (exclude.isNotEmpty()) put("exclude", buildJsonArray { exclude.forEach { add(JsonPrimitive(it)) } })
+                } else {
+                    spec["direction"]?.takeIf { it !is JsonNull }?.let { put("direction", it) }
+                    put("offset", offset)
+                }
+            },
+        )
 
     /** Ask Aurral to fetch an album it doesn't have yet. */
     suspend fun requestAlbum(albumMbid: String, albumName: String, artistMbid: String, artistName: String): RequestAlbumResponse =

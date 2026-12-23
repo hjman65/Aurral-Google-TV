@@ -37,17 +37,19 @@ Aurral TV plays your [Aurral](https://github.com/lklynet/aurral) Library, flows 
 ## Features
 
 - **Home**: pick up the queue from any device, Your Radio, Shuffle Library, recently played and added albums, Made for you, your flows and playlists, and recommendations.
-- **Library**: albums, artists, songs, playlists, genres and favorites. Filter by favorites or status (monitored, not monitored, missing tracks) and sort by name, artist, date added, last played, play count or release date.
+- **Library**: albums, artists, songs, playlists, genres and favorites. Filter by favorites or status (monitored, not monitored, missing tracks) and sort by name, artist, date added, last played, play count or release date. An A to Z strip jumps through long lists sorted by name.
 - **Album and artist pages**: play, shuffle, radio and favorite. Download an album's missing songs, and see file types, bitrates and sizes. For music you don't have yet: the full discography, previews, similar artists and album requests (if your account allows them).
 - **Search**: your Library first, then everything Aurral can find.
 - **Discover**: your flows, and playlists by category to play or save.
-- **Now Playing**: seek, repeat, shuffle, favorite and radio, with the queue and synced lyrics beside the player.
+- **Now Playing**: seek, repeat, shuffle, favorite and radio, with the queue and synced lyrics beside the player. Move or clear what plays next, and when the remote is left alone the screen dims to just the cover and title (after 30 seconds, or a time you pick in Settings). The song's format shows its bit depth and sample rate, such as FLAC 24/96, and the ⓘ by it turns amber when something lowers the sound quality, and says how to fix it. If the server goes away, the music waits and carries on from the same place when it's back.
 - **Activity**: downloads in progress and history.
 - **More than one person**: switch between users without signing out (see [below](#more-than-one-person)).
 - **Background playback**, controlled by the remote's media keys, the TV's media controls and Google Assistant.
+- **Remote control from Pocket and Aurral's web player**: pick the TV as the player, choose what it plays, work its queue, and move music to or from it (see [below](#playing-from-your-phone)).
 - **Scrobbling** to ListenBrainz or Koito, and Now Playing shown on the server. A song counts as played after half its length or 4 minutes, whichever comes first, the same as Pocket.
 - **Settings**: account and password, stream quality (original, or MP3, AAC or Opus), loudness levelling, autoplay, which rows Home shows, proxy headers, and Library scans for admins.
 - **Updates** from inside the app.
+- **Your files as they are**: by default each song plays at its own bit depth and sample rate, with no conversion or volume changes by the app. Android or the TV may still convert the sound on its way out.
 - **Formats** Android can't play (ALAC, APE, WavPack, DSD and others) are streamed as FLAC when the server offers it.
 
 ## Requirements
@@ -105,11 +107,20 @@ Several people can use the same TV. Add someone with **Switch user → Add anoth
 
 If you run a separate Aurral server for each Library, choose **Switch user → Add user on another server** and enter the other server's address. Users on every server are listed together, with their server's address, so changing servers is the same as changing users.
 
+## Playing from your phone
+
+1. Open Aurral TV on the TV, signed in as the same user as on your phone.
+2. In Pocket, open the output list from the player and choose the TV under your Aurral devices.
+
+What you play in Pocket now plays on the TV, and Pocket's player works the TV: play, pause, skip, seek, shuffle, repeat, Play next, Add to queue and the queue itself. You can also move what's playing from one to the other. Aurral's web player can do the same. While a phone works the TV, Now Playing says which one.
+
+The TV is on the list while the app is open, or while it plays in the background. The volume stays on the TV's own remote.
+
 ## Using the remote
 
 - **OK** opens or plays. **Hold OK** on a song, album, artist or queue item for more options, such as Play next, Add to queue, Start radio and Go to artist.
 - **Back** goes back; from a top-level page it returns to Home. **Left** from a page's edge opens the menu.
-- On Now Playing, select the progress bar and press **Left** or **Right** to skip 10 seconds.
+- On Now Playing, select the progress bar and press or hold **Left** or **Right** to find a place in the song, with its time shown above. **OK** jumps there, and **Back** cancels.
 - In the lyrics, press **OK** on a line to jump to it. Press **Back** to follow the song again.
 
 ## Known limitations

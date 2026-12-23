@@ -8,6 +8,7 @@ import com.aurral.tv.AurralTvApp
 import com.aurral.tv.core.AurralApi
 import com.aurral.tv.core.AurralJson
 import com.aurral.tv.core.Track
+import java.util.UUID
 
 /**
  * A [Track] travels to the player as a MediaItem whose extras hold the track
@@ -19,6 +20,7 @@ object MediaItems {
     private const val EXTRA_FLAC = "aurral.flac"
     private const val EXTRA_RADIO = "aurral.radio"
     private const val EXTRA_CONVERTED = "aurral.converted"
+    private const val EXTRA_ENTRY = "aurral.entry"
 
     /**
      * Set when Aurral failed to convert a stream, as a server without ffmpeg
@@ -28,6 +30,8 @@ object MediaItems {
 
     /** Codecs a TV's decoders usually can't play, which Aurral can convert to FLAC. */
     private val NEEDS_FLAC = setOf("alac", "ape", "wv", "wavpack", "dsf", "dff", "tta", "mpc", "wma", "aif", "aiff")
+
+    private val LOSSLESS = setOf("flac", "wav", "alac", "aif", "aiff")
 
     /** What the server can convert, and what this TV asked for in Settings. */
     data class StreamOptions(
@@ -56,17 +60,17 @@ object MediaItems {
 
     // A FLAC copy asked for after a failure wins; then the chosen quality; then
     // a FLAC copy for a codec TVs can't decode.
-    private fun usesFlacCopy(track: Track, options: StreamOptions, flacCopy: Boolean): Boolean =
+    internal fun usesFlacCopy(track: Track, options: StreamOptions, flacCopy: Boolean): Boolean =
         track.streamPath != null && options.canConvertToFlac &&
             (flacCopy || (options.format == null && track.format?.lowercase() in NEEDS_FLAC))
 
-    private fun transcodes(track: Track, options: StreamOptions, flacCopy: Boolean): Boolean {
+    internal fun transcodes(track: Track, options: StreamOptions, flacCopy: Boolean): Boolean {
         val stream = track.streamPath ?: return false
         return !usesFlacCopy(track, options, flacCopy) && options.format != null && TRANSCODABLE.matches(stream)
     }
 
     /**
-     * What the TV receives for [track], such as `FLAC · 1024 kbps`, or the
+     * What the TV receives for [track], such as `FLAC 24/96 · 2847 kbps`, or the
      * format Aurral converts it to. Null for previews and when nothing is known.
      */
     fun qualityLabel(track: Track, options: StreamOptions, flacCopy: Boolean = false): String? = when {
@@ -74,9 +78,16 @@ object MediaItems {
         transcodes(track, options, flacCopy) -> "${options.format!!.uppercase()} · ${options.kbps} kbps"
         usesFlacCopy(track, options, flacCopy) -> "FLAC · converted from ${track.format?.uppercase() ?: "the original"}"
         else -> listOfNotNull(
-            track.format?.takeIf { it.isNotBlank() }?.uppercase(),
+            track.format?.takeIf { it.isNotBlank() }?.uppercase()?.let { listOfNotNull(it, resolution(track)).joinToString(" ") },
             track.bitrateKbps?.let { "$it kbps" },
         ).joinToString(" · ").ifBlank { null }
+    }
+
+    /** Bit depth and sample rate as music is sold by, such as `24/96` or `16/44.1`. Null for lossy files, which have no bit depth. */
+    private fun resolution(track: Track): String? {
+        val bits = track.bitDepth?.takeIf { track.format?.lowercase() in LOSSLESS } ?: return null
+        val hz = track.sampleRateHz ?: return "$bits-bit"
+        return "$bits/" + (hz / 1000.0).toBigDecimal().stripTrailingZeros().toPlainString()
     }
 
     fun build(
@@ -85,6 +96,7 @@ object MediaItems {
         options: StreamOptions,
         flacCopy: Boolean = false,
         fromRadio: Boolean = false,
+        entryId: String = UUID.randomUUID().toString(),
     ): MediaItem {
         val stream = track.streamPath
         val useFlac = usesFlacCopy(track, options, flacCopy)
@@ -92,7 +104,7 @@ object MediaItems {
         val url = when {
             api == null -> null
             stream != null -> api.resolve(stream) + when {
-                useFlac -> "?format=flac"
+                useFlac -> (if ('?' in stream) "&" else "?") + "format=flac"
                 transcode -> "?format=${options.format}&maxBitRate=${options.kbps}"
                 else -> ""
             }
@@ -103,6 +115,7 @@ object MediaItems {
             putBoolean(EXTRA_FLAC, useFlac)
             putBoolean(EXTRA_RADIO, fromRadio)
             putBoolean(EXTRA_CONVERTED, transcode)
+            putString(EXTRA_ENTRY, entryId)
         }
         val metadata = MediaMetadata.Builder()
             .setTitle(track.title)
@@ -129,6 +142,13 @@ object MediaItems {
             ?: return null
         return runCatching { AurralJson.decodeFromString(Track.serializer(), json) }.getOrNull()
     }
+
+    /**
+     * Names one entry of the queue, for a remote player's commands and to put
+     * a shuffled queue back in order. A song queued twice has two.
+     */
+    fun entryId(item: MediaItem): String =
+        item.mediaMetadata.extras?.getString(EXTRA_ENTRY) ?: item.mediaId
 
     fun isFlacCopy(item: MediaItem?): Boolean =
         item?.mediaMetadata?.extras?.getBoolean(EXTRA_FLAC) == true

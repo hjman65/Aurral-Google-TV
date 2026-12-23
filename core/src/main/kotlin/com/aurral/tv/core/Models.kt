@@ -192,7 +192,7 @@ data class QueueTrack(
 )
 
 @Serializable
-data class QueueTracksResponse(val tracks: List<QueueTrack> = emptyList())
+data class QueueTracksResponse(val tracks: List<QueueTrack> = emptyList(), val hasMore: Boolean = false)
 
 /** One of `GET /api/library/recent`: the artists with the newest files. */
 @Serializable

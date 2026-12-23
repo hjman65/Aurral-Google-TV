@@ -1,13 +1,25 @@
 package com.aurral.tv.core
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Request
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.BeforeClass
 import org.junit.Test
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 /**
  * Runs the client against a real Aurral. Skipped unless AURRAL_TEST_URL,
@@ -107,5 +119,67 @@ class LiveServerTest {
         val restored = api.updateListeningHistory(mapOf("listenbrainz" to before.listenbrainz))
         assertEquals(before.listenbrainz, restored.listenbrainz)
         assertEquals(DISCOVER_SECTION_IDS.size, api.discoverLayout().size)
+    }
+
+    @Test fun `another player finds this TV, sees its state and works it`() = runBlocking {
+        val writer = connectWriterId("Test TV", "0a1b")
+        val song = QueuedTrack(api.library("tracks", availableOnly = true).toTracks().first { it.isPlayable }.toConnect("e1"))
+        val state = ConnectState(
+            revision = 1, windowStart = 0, currentIndex = 0, currentTrack = song.track, isPlaying = true, isStarting = false,
+            isLoading = false, position = 1.5, duration = 60.0, isShuffleEnabled = false, repeatMode = "off",
+            autoplayEnabled = true, playbackError = null,
+        )
+        val asked = LinkedBlockingQueue<ConnectMessage>()
+        lateinit var tv: PlayerConnectSocket
+        tv = PlayerConnectSocket(
+            http, session!!,
+            onConnected = {
+                tv.send(ConnectMessages.hello(writer, "Test TV"))
+                tv.send(ConnectMessages.state(state, listOf(song), listOf(0)))
+            },
+            onMessage = { asked += it },
+        )
+        val running = launch(Dispatchers.IO) { tv.run() }
+
+        // The phone's end, as Pocket speaks it.
+        val heard = LinkedBlockingQueue<JsonObject>()
+        val phone = http.newWebSocket(
+            Request.Builder().url("${session!!.serverUrl}/ws?token=${session!!.token}").build(),
+            object : WebSocketListener() {
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    heard += AurralJson.parseToJsonElement(text).jsonObject
+                }
+            },
+        )
+        fun hear(what: (JsonObject) -> Boolean): JsonObject {
+            while (true) heard.poll(5, TimeUnit.SECONDS)!!.let { if (what(it)) return it }
+        }
+        fun JsonObject.text(name: String) = this[name]?.jsonPrimitive?.contentOrNull
+        phone.send(ConnectMessages.subscribe())
+        phone.send(ConnectMessages.hello("Phone", "Phone"))
+        fun listed() = hear { it.text("type") == "player_roster" }.getValue("devices").jsonArray
+            .map { it.jsonObject }.firstOrNull { it.text("writerId") == writer && it.text("trackTitle") != null }
+        var device = listed()
+        while (device == null) device = listed()
+        assertEquals("Test TV", device.text("name"))
+        assertEquals(song.track.title, device.text("trackTitle"))
+
+        val id = device.text("clientId")
+        phone.send("""{"type":"player_attach","targetClientId":"$id"}""")
+        val seen = hear { it.text("type") == "player_state" }.getValue("state").jsonObject
+        assertEquals(1, seen.getValue("queue").jsonArray.size)
+        phone.send("""{"type":"player_command","requestId":"r1","targetClientId":"$id","command":{"type":"seek","position":12.5}}""")
+        var message = asked.poll(5, TimeUnit.SECONDS)
+        if (message == ConnectMessage.StateRequest) message = asked.poll(5, TimeUnit.SECONDS)
+        val command = message as ConnectMessage.Command
+        assertEquals(12.5, command.command.position!!, 0.0)
+        tv.send(ConnectMessages.result(command, ConnectOutcome.OK))
+        assertEquals("true", hear { it.text("type") == "player_command_result" }.text("ok"))
+
+        // Leaving takes the TV off the list.
+        running.cancelAndJoin()
+        assertEquals(id, hear { it.text("type") == "player_detached" }.text("targetClientId"))
+        phone.close(1000, null)
+        Unit
     }
 }

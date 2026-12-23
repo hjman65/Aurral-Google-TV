@@ -339,7 +339,7 @@ private fun PlaybackPage() {
         item("level") {
             SettingSwitch(
                 "Level loud tracks",
-                "Turns tracks louder than Aurral's target down, so a loud song after a quiet one doesn't blast.",
+                "Turns tracks louder than Aurral's target down, so a loud song after a quiet one doesn't blast. Off plays songs exactly as their files are.",
                 settings.levelLoudTracks,
                 "playback:level",
             ) { on -> app.store.updateSettings { it.copy(levelLoudTracks = on) } }
@@ -362,6 +362,15 @@ private fun PlaybackPage() {
                 settings.keepScreenOnWithLyrics,
                 "playback:keepon",
             ) { on -> app.store.updateSettings { it.copy(keepScreenOnWithLyrics = on) } }
+        }
+        item("idle") {
+            SettingChoice(
+                "Idle screen",
+                "How long Now Playing waits without the remote before it dims to the cover and title, which move now and then to protect the screen. Any button brings the player back.",
+                listOf(0 to "Never", 15 to "15 seconds", 30 to "30 seconds", 60 to "1 minute", 120 to "2 minutes", 300 to "5 minutes"),
+                settings.idleAfterSeconds,
+                "playback:idle",
+            ) { seconds -> app.store.updateSettings { it.copy(idleAfterSeconds = seconds) } }
         }
     }
 }

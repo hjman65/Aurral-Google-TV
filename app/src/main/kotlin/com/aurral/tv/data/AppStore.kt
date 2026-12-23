@@ -6,9 +6,12 @@ import com.aurral.tv.core.Session
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
+import java.util.Locale
+import kotlin.random.Random
 
 /** Settings that belong to this TV rather than to the Aurral account. */
 @Serializable
@@ -18,12 +21,18 @@ data class PlaybackSettings(
     /** `mp3`, `aac` or `opus` to have Aurral convert streams; null plays the original file. */
     val streamFormat: String? = null,
     val streamKbps: Int = 256,
-    /** Turn tracks louder than Aurral's target down to it. */
-    val levelLoudTracks: Boolean = true,
+    /**
+     * Turn tracks louder than Aurral's target down to it. Off, so songs play
+     * exactly as their files are. It was on until 0.4.0 and saved so for
+     * everyone, chosen or not, hence the new name.
+     */
+    @SerialName("levelLoud") val levelLoudTracks: Boolean = false,
     /** Turn quiet tracks up toward the target, by at most 6 dB. */
     val turnUpQuietTracks: Boolean = false,
     /** Keep the TV from dimming or starting its screensaver while lyrics show. */
     val keepScreenOnWithLyrics: Boolean = true,
+    /** Seconds without the remote before Now Playing dims to a drifting cover; 0 for never. */
+    val idleAfterSeconds: Int = 30,
 )
 
 /** A Library tab's filter and order, kept between launches. */
@@ -70,6 +79,13 @@ class AppStore(private val prefs: SharedPreferences) {
         get() = prefs.getString(KEY_ADDRESS, "") ?: ""
         set(value) = prefs.edit().putString(KEY_ADDRESS, value).apply()
 
+    /** Four hex digits made once, to tell this TV from another of the same name. */
+    val deviceTag: String by lazy {
+        prefs.getString(KEY_DEVICE_TAG, null) ?: "%04x".format(Locale.ROOT, Random.nextInt(0x10000)).also {
+            prefs.edit().putString(KEY_DEVICE_TAG, it).apply()
+        }
+    }
+
     private fun readSession(): Session? = prefs.getString(KEY_SESSION, null)?.let {
         runCatching { AurralJson.decodeFromString(Session.serializer(), it) }.getOrNull()
     }
@@ -112,5 +128,6 @@ class AppStore(private val prefs: SharedPreferences) {
         const val KEY_ADDRESS = "lastAddress"
         const val KEY_LIBRARY_FILTERS = "libraryFilters"
         const val KEY_ACCOUNTS = "accounts"
+        const val KEY_DEVICE_TAG = "deviceTag"
     }
 }

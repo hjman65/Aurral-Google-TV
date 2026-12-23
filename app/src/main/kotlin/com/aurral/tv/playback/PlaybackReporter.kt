@@ -1,7 +1,5 @@
 package com.aurral.tv.playback
 
-import android.os.Build
-import android.provider.Settings
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -120,12 +118,7 @@ class PlaybackReporter(private val app: AurralTvApp, private val player: ExoPlay
         val index = tracks.take(player.currentMediaItemIndex).count { it?.streamPath != null }
         val position = player.currentPosition
         if (paths.getOrNull(index) != current) return
-        send { it.savePlayQueue(paths, index, position, deviceName()) }
-    }
-
-    private fun deviceName(): String {
-        val named = runCatching { Settings.Global.getString(app.contentResolver, Settings.Global.DEVICE_NAME) }.getOrNull()
-        return named?.takeIf { it.isNotBlank() } ?: "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+        send { it.savePlayQueue(paths, index, position, app.connectWriterId) }
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -167,8 +160,9 @@ class PlaybackReporter(private val app: AurralTvApp, private val player: ExoPlay
                 val more = api.radio(trackIds = seeds, exclude = exclude, limit = 20)
                 val options = MediaItems.options(app)
                 val items = more.map { MediaItems.build(it.toTrack(), api, options, fromRadio = true) }
-                // The queue may have been cleared for another user meanwhile.
-                if (items.isNotEmpty() && player.mediaItemCount > 0 && app.api.value === api) {
+                // Meanwhile the queue may have been cleared for another user, or grown on its own.
+                val left = player.mediaItemCount - 1 - player.currentMediaItemIndex
+                if (items.isNotEmpty() && player.mediaItemCount > 0 && left <= 1 && app.api.value === api) {
                     val ended = player.playbackState == Player.STATE_ENDED
                     player.addMediaItems(items)
                     if (ended) {

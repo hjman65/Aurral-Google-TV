@@ -4,24 +4,33 @@ import com.aurral.tv.core.toTracks
 import androidx.compose.runtime.getValue
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import com.aurral.tv.core.ApiException
 import com.aurral.tv.core.DiscoverArtist
 import com.aurral.tv.core.LibAlbum
 import com.aurral.tv.core.normalizeDiscoverLayout
 import com.aurral.tv.core.artistImagePath
+import com.aurral.tv.core.deviceLabel
 import com.aurral.tv.core.toTrack
+import com.aurral.tv.data.friendly
 import com.aurral.tv.data.query
 import com.aurral.tv.ui.AurralColors
 import com.aurral.tv.ui.Icons
@@ -29,7 +38,9 @@ import com.aurral.tv.ui.LocalApp
 import com.aurral.tv.ui.LocalNavigator
 import com.aurral.tv.ui.LocalPlayer
 import com.aurral.tv.ui.LocalSession
+import com.aurral.tv.ui.components.ActionButton
 import com.aurral.tv.ui.components.ActionCard
+import com.aurral.tv.ui.components.LocalFocusMemory
 import com.aurral.tv.ui.components.MediaCard
 import com.aurral.tv.ui.components.ScreenPadding
 import com.aurral.tv.ui.components.Shelf
@@ -69,6 +80,21 @@ fun HomeScreen() {
     val layout = query("discover-layout", staleMs = 5 * 60_000) { it.discoverLayout() }
     val sections = (layout.data ?: normalizeDiscoverLayout(null)).filter { it.enabled }.map { it.id }
 
+    // Both of the Library's own rows failing means the server is out of reach,
+    // rather than one row having a bad day. Home tries again by itself.
+    val problem = played.error?.takeIf { added.error != null }
+    fun retry() = listOf(savedQueue, played, added, madeForYou, forYou, discover, playlists, browse, layout).forEach { it.refresh() }
+    LaunchedEffect(problem != null) {
+        while (problem != null) {
+            delay(15_000)
+            retry()
+        }
+    }
+    if (problem != null && played.data == null && added.data == null) {
+        ServerProblem(problem, session.serverUrl, onRetry = ::retry)
+        return
+    }
+
     // Calendar rather than java.time, which Android 7 lacks.
     val greeting = when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
         in 5..11 -> "Good morning"
@@ -96,6 +122,17 @@ fun HomeScreen() {
             }
         }
 
+        if (problem != null) {
+            item("problem") {
+                Text(
+                    "Can't reach your server, so this may be out of date. Trying again…",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = AurralColors.Warning,
+                    modifier = Modifier.padding(horizontal = ScreenPadding),
+                )
+            }
+        }
+
         item("start") {
             Shelf("Start listening") {
                 val queue = savedQueue.data
@@ -104,7 +141,7 @@ fun HomeScreen() {
                     item("resume") {
                         ActionCard(
                             title = "Pick up where you left off",
-                            subtitle = "${track.title} · ${track.artist}" + (queue.changedBy.takeIf { it.isNotBlank() }?.let { "\nFrom $it" } ?: ""),
+                            subtitle = "${track.title} · ${track.artist}" + (queue.changedBy.takeIf { it.isNotBlank() }?.let { "\nFrom ${deviceLabel(it)}" } ?: ""),
                             icon = Icons.Play,
                             artwork = track.artworkUrl,
                             onClick = {
@@ -205,6 +242,34 @@ fun HomeScreen() {
                     modifier = Modifier.padding(horizontal = ScreenPadding),
                 )
             }
+        }
+    }
+}
+
+/** In place of Home when nothing could be loaded: what's wrong, and what to do about it. */
+@Composable
+private fun ServerProblem(error: Throwable, serverUrl: String, onRetry: () -> Unit) {
+    val switch = switchUserMenu()
+    // When the server answers, Home's first card takes focus from these buttons.
+    val focus = LocalFocusMemory.current
+    DisposableEffect(focus) { onDispose { focus?.startOver() } }
+    val offline = (error as? ApiException)?.status == 0
+    Column(
+        Modifier.fillMaxSize().padding(ScreenPadding),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(if (offline) "Couldn't reach your server" else "Couldn't load your music", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+        Text(
+            if (offline) "Aurral at $serverUrl isn't answering. Check that it's running and that this TV is online. Home keeps trying." else error.friendly(),
+            style = MaterialTheme.typography.bodyLarge,
+            color = AurralColors.Subtle,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 10.dp, bottom = 24.dp).widthIn(max = 560.dp),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            ActionButton("Try again", Icons.Refresh, onRetry, emphasized = true, focusKey = "home:retry", primary = true)
+            ActionButton("Switch user or server", Icons.Person, switch, focusKey = "home:switch")
         }
     }
 }

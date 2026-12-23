@@ -18,6 +18,9 @@ import com.aurral.tv.ui.LocalApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 /**
@@ -133,16 +136,30 @@ class Paged<T>(
         loadMore(scope)
     }
 
-    fun loadMore(scope: CoroutineScope) {
+    /** Loads until [find] places an item, or to the end, for a jump far down the list. */
+    suspend fun loadUntil(scope: CoroutineScope, find: (List<T>) -> Int?): Int? {
+        while (true) {
+            find(items)?.let { return it }
+            if (!hasMore) return items.lastIndex.takeIf { it >= 0 }
+            loadMore(scope, pages = 6)
+            job?.join()
+        }
+    }
+
+    /** Reads the next page, or several at once. */
+    fun loadMore(scope: CoroutineScope, pages: Int = 1) {
         if (loading || !hasMore) return
         loading = true
         job = scope.launch {
             try {
-                val result = fetch(page + 1)
-                page += 1
-                items.addAll(if (keyOf == null) result.items else result.items.filter { seen.add(keyOf.invoke(it)) })
-                hasMore = result.hasMore && result.items.isNotEmpty()
-                total = result.total ?: total
+                val results = coroutineScope { (1..pages).map { async { fetch(page + it) } }.awaitAll() }
+                for (result in results) {
+                    if (!hasMore) break
+                    page += 1
+                    items.addAll(if (keyOf == null) result.items else result.items.filter { seen.add(keyOf.invoke(it)) })
+                    hasMore = result.hasMore && result.items.isNotEmpty()
+                    total = result.total ?: total
+                }
                 error = null
             } catch (e: CancellationException) {
                 throw e

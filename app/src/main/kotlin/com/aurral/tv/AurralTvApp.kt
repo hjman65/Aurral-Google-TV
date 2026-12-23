@@ -2,6 +2,8 @@ package com.aurral.tv
 
 import android.app.Application
 import android.content.Context
+import android.os.Build
+import android.provider.Settings
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -13,11 +15,13 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import com.aurral.tv.core.AurralApi
 import com.aurral.tv.core.Session
+import com.aurral.tv.core.connectWriterId
 import com.aurral.tv.core.defaultHttpClient
 import com.aurral.tv.core.forSession
 import com.aurral.tv.data.AppStore
 import com.aurral.tv.data.Favorites
 import com.aurral.tv.data.QueryCache
+import com.aurral.tv.playback.QueueOrder
 import com.aurral.tv.ui.components.Toaster
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +50,26 @@ class AurralTvApp : Application(), SingletonImageLoader.Factory {
     val cache = QueryCache()
     val favorites = Favorites()
     val toaster = Toaster()
+
+    /** The TV's own name, as its settings show it. */
+    val deviceName: String
+        get() = runCatching { Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) }.getOrNull()
+            ?.takeIf { it.isNotBlank() } ?: "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+
+    /** What this TV saves the queue as and joins the account's players under, so they know both are the same TV. */
+    val connectWriterId: String get() = connectWriterId(deviceName, store.deviceTag)
+
+    /** The order the queue had before it was shuffled, for the screen and for remote players alike. */
+    val queueOrder = QueueOrder()
+
+    /** What the player last handed to Android, such as `16-bit · 44.1 kHz`, for a song's About. */
+    @Volatile var audioOutput: String? = null
+
+    /** The phone or web player working this TV, for Now Playing to name; null once the TV's own remote takes over. */
+    val controlledFrom = MutableStateFlow<RemoteController?>(null)
+
+    /** Set while the music waits for the server to come back, to carry on where it was. */
+    val waitingForServer = MutableStateFlow(false)
 
     /** Checks GitHub for a newer version when asked, from Settings → About. */
     val updater by lazy { com.aurral.tv.data.Updater(this, scope) }
@@ -164,5 +188,8 @@ class AurralTvApp : Application(), SingletonImageLoader.Factory {
             .crossfade(true)
             .build()
 }
+
+/** Another of the account's players, as it's called there. */
+data class RemoteController(val clientId: String, val name: String, val isPhone: Boolean)
 
 val Context.aurralApp: AurralTvApp get() = applicationContext as AurralTvApp

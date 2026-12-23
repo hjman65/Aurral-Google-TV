@@ -1,19 +1,13 @@
 package com.aurral.tv.ui.screens
 
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.Surface
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.runtime.remember
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRestorer
-import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.foundation.focusGroup
-import androidx.compose.ui.focus.FocusRequester
+import android.content.Intent
+import android.database.ContentObserver
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -30,16 +24,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.sin
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -48,41 +36,69 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.Player
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import com.aurral.tv.core.ApiException
 import com.aurral.tv.core.Lyrics
 import com.aurral.tv.core.RadioArtist
 import com.aurral.tv.core.Track
@@ -91,9 +107,15 @@ import com.aurral.tv.core.lineAt
 import com.aurral.tv.core.toTrack
 import com.aurral.tv.data.query
 import com.aurral.tv.playback.MediaItems
+import com.aurral.tv.playback.SHIELD_SOUND_SETTING
+import com.aurral.tv.playback.SoundFix
+import com.aurral.tv.playback.SoundPath
 import com.aurral.tv.playback.rememberPlaybackPosition
+import com.aurral.tv.playback.soundCheck
+import com.aurral.tv.playback.soundPath
 import com.aurral.tv.ui.AurralColors
 import com.aurral.tv.ui.Icons
+import com.aurral.tv.ui.LocalApi
 import com.aurral.tv.ui.LocalApp
 import com.aurral.tv.ui.LocalMenu
 import com.aurral.tv.ui.LocalNavigator
@@ -103,9 +125,16 @@ import com.aurral.tv.ui.components.Artwork
 import com.aurral.tv.ui.components.EmptyView
 import com.aurral.tv.ui.components.Loading
 import com.aurral.tv.ui.components.MenuItem
-import com.aurral.tv.ui.components.motionIn
 import com.aurral.tv.ui.components.TrackRow
+import com.aurral.tv.ui.components.motionIn
+import com.aurral.tv.ui.components.rememberFocus
+import com.aurral.tv.ui.nav.Route
 import com.aurral.tv.ui.rememberActions
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 private enum class Panel { None, Lyrics, Queue }
 
@@ -143,7 +172,42 @@ fun NowPlayingScreen() {
     // Whether the lyrics keep the sung line in view; a new song or panel follows again.
     var lyricsFollow by remember(track.key, panel) { mutableStateOf(true) }
 
-    Box(Modifier.fillMaxSize().background(AurralColors.Background)) {
+    // Left alone, the screen dims to a drifting cover. Not over lyrics, which
+    // are there to be read, nor while focus is in the side menu or a dialog.
+    val app = LocalApp.current
+    val idleAfter = app.store.settings.collectAsState().value.idleAfterSeconds
+    val menu = LocalMenu.current
+    var idle by remember { mutableStateOf(false) }
+    var inside by remember { mutableStateOf(false) }
+    var presses by remember { mutableIntStateOf(0) }
+    // The button that woke the screen does nothing else, however long it's held.
+    var woke by remember { mutableStateOf<Key?>(null) }
+    val watching = idleAfter > 0 && inside && panel != Panel.Lyrics && menu.title == null
+    // Play or pause from a phone brings the player back too, as the remote's buttons do.
+    LaunchedEffect(watching, idleAfter, presses, player.playRequested) {
+        idle = false
+        if (!watching) return@LaunchedEffect
+        delay(idleAfter * 1_000L)
+        idle = true
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(AurralColors.Background)
+            .onFocusChanged { inside = it.hasFocus }
+            .onPreviewKeyEvent { event ->
+                val fresh = event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0
+                if (fresh) {
+                    woke = event.key.takeIf { idle && it !in MediaKeys }
+                    presses += 1
+                    idle = false
+                    // These go to the player by themselves; the rest of the TV's buttons say so as they're used.
+                    if (event.key in MediaKeys) app.controlledFrom.value = null
+                }
+                event.key == woke
+            },
+    ) {
         // The cover, faded far back, tints the whole screen.
         Artwork(track.artworkUrl, Modifier.fillMaxSize().alpha(0.18f), sizeHint = 256.dp, placeholder = Icons.Note, shape = RoundedCornerShape(0.dp))
         Box(
@@ -157,6 +221,13 @@ fun NowPlayingScreen() {
         Box(Modifier.fillMaxSize().padding(horizontal = 64.dp, vertical = 40.dp)) {
             Box(Modifier.fillMaxSize().padding(end = if (panel != Panel.None) PanelWidth + PanelGap else 0.dp)) {
                 Player(track, panel, lyricsFocus, queueFocus, playFocus, onPanel = { panel = it })
+                // In the space beside the cover, or on the cover when a panel leaves no other.
+                AnimatedVisibility(
+                    rememberServerLost(),
+                    Modifier.align(if (panel == Panel.None) Alignment.TopEnd else Alignment.TopCenter),
+                    enter = fadeIn(tween(300)),
+                    exit = fadeOut(tween(300)),
+                ) { ServerLost(playing = player.isPlaying && !track.isPreview, short = panel != Panel.None) }
             }
             // The panel slides in over the space the player gives up, so the
             // player's layout never waits on the animation.
@@ -176,6 +247,7 @@ fun NowPlayingScreen() {
                     // not on a line, which would stop them following.
                     enterAtClose = shown == Panel.Lyrics && lyricsFollow,
                     modifier = Modifier.fillMaxSize(),
+                    onClear = if (shown == Panel.Queue) ({ player.clearUpcoming() }) else null,
                 ) { closeFocus ->
                     when (shown) {
                         Panel.Lyrics -> LyricsPanel(track, lyricsFollow, { lyricsFollow = false }, { lyricsFollow = true }, close, closeFocus, playFocus)
@@ -185,8 +257,68 @@ fun NowPlayingScreen() {
                 }
             }
         }
+        IdleNowPlaying(track, idle)
+    }
+    // Where Back doesn't arrive as a key.
+    BackHandler(enabled = idle) { presses += 1; idle = false }
+}
+
+/**
+ * Whether the server has stopped answering, asked only while Now Playing is
+ * on screen. One missed answer, or a few seconds of Wi-Fi trouble, isn't
+ * enough: it takes three in a row, at least ten seconds from first to last.
+ * Any answer at all, even an error, means it's there.
+ */
+@Composable
+private fun rememberServerLost(): Boolean {
+    val api = LocalApi.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var lost by remember(api) { mutableStateOf(false) }
+    LaunchedEffect(api, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            // Coming back to the app starts over: a TV that just woke may not have its network yet.
+            lost = false
+            var missed = 0
+            while (true) {
+                val answered = try {
+                    api.bootstrap()
+                    true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    (e as? ApiException)?.status != 0
+                }
+                missed = if (answered) 0 else missed + 1
+                if (answered) lost = false else if (missed >= 3) lost = true
+                delay(if (answered) 20_000 else 5_000)
+            }
+        }
+    }
+    return lost
+}
+
+@Composable
+private fun ServerLost(playing: Boolean, short: Boolean) {
+    Row(
+        Modifier.background(AurralColors.SurfaceHigh, RoundedCornerShape(50)).padding(horizontal = 18.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(Icons.Offline, null, Modifier.size(18.dp), tint = AurralColors.Warning)
+        Text(
+            when {
+                short -> "Can't reach your server"
+                playing -> "Can't reach your server. Playing what's already loaded."
+                else -> "Can't reach your server. Trying again…"
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+        )
     }
 }
+
+/** These work the player from the idle screen too, rather than only waking it. */
+private val MediaKeys = setOf(Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause, Key.MediaNext, Key.MediaPrevious, Key.MediaFastForward, Key.MediaRewind, Key.MediaStop)
 
 /**
  * The cover, title, seek bar and buttons. The cover is laid out last and
@@ -201,6 +333,8 @@ private fun Player(track: Track, panel: Panel, lyricsFocus: FocusRequester, queu
     val actions = rememberActions()
     val favorites = LocalApp.current.favorites
     val compact = panel != Panel.None
+    val waiting by LocalApp.current.waitingForServer.collectAsState()
+    val on = player.isPlaying || waiting
 
     // With a panel open everything in this column is centred.
     Column(
@@ -238,8 +372,8 @@ private fun Player(track: Track, panel: Panel, lyricsFocus: FocusRequester, queu
         val transport: @Composable () -> Unit = {
             ActionButton(null, Icons.Previous, { player.previous() }, focusKey = "np:prev")
             ActionButton(
-                if (player.isPlaying) "Pause" else "Play",
-                if (player.isPlaying) Icons.Pause else Icons.Play,
+                if (on) "Pause" else "Play",
+                if (on) Icons.Pause else Icons.Play,
                 { player.clearError(); player.toggle() },
                 Modifier.focusRequester(playFocus),
                 emphasized = true,
@@ -304,9 +438,11 @@ private val LIBRARY_STREAM = Regex("^/library/stream/([^/?#]+)/")
 private fun TrackTitle(track: Track, compact: Boolean, modifier: Modifier = Modifier) {
     val player = LocalPlayer.current
     val align = if (compact) TextAlign.Center else TextAlign.Start
+    val waiting by LocalApp.current.waitingForServer.collectAsState()
     Column(modifier, horizontalAlignment = if (compact) Alignment.CenterHorizontally else Alignment.Start) {
         Text(
             when {
+                waiting -> "WAITING FOR YOUR SERVER"
                 player.isBuffering -> "LOADING"
                 track.isPreview -> "PREVIEW"
                 player.isPlaying -> "NOW PLAYING"
@@ -319,19 +455,30 @@ private fun TrackTitle(track: Track, compact: Boolean, modifier: Modifier = Modi
         )
         // What the TV is receiving: the file's format and bitrate, or what Aurral converts it to.
         val app = LocalApp.current
-        // A song from a saved queue, radio or a playlist arrives without its bitrate;
-        // its album's track list has it.
+        // A song from a saved queue, radio, a playlist or a phone arrives without its
+        // bitrate and bit depth; its album's track list has them.
         val albumId = track.libraryAlbumId ?: track.streamPath?.let { path -> LIBRARY_STREAM.find(path)?.groupValues?.get(1)?.let { java.net.URLDecoder.decode(it, "UTF-8") } }
         val trackId = track.libraryTrackId
-        val known = if (track.bitrateKbps == null && albumId != null && trackId != null) {
+        val known = if ((track.bitrateKbps == null || track.bitDepth == null) && albumId != null && trackId != null) {
             query("album-quality/$albumId", staleMs = 30 * 60_000) { api -> api.albumTracks(albumId) }
-                .data?.firstOrNull { it.id == trackId }?.toTrack(albumId = albumId)?.bitrateKbps
+                .data?.firstOrNull { it.id == trackId }?.toTrack(albumId = albumId)
         } else {
             null
         }
-        val quality = remember(track, known) { MediaItems.qualityLabel(track.copy(bitrateKbps = track.bitrateKbps ?: known), MediaItems.options(app)) }
-        if (quality != null) {
-            Text(quality, style = MaterialTheme.typography.labelMedium, color = AurralColors.Subtle, maxLines = 1, textAlign = align)
+        val quality = remember(track, known) {
+            val file = track.copy(
+                bitrateKbps = track.bitrateKbps ?: known?.bitrateKbps,
+                bitDepth = track.bitDepth ?: known?.bitDepth,
+                sampleRateHz = track.sampleRateHz ?: known?.sampleRateHz,
+            )
+            MediaItems.qualityLabel(file, MediaItems.options(app))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (quality != null) {
+                Text(quality, style = MaterialTheme.typography.labelMedium, color = AurralColors.Subtle, maxLines = 1, textAlign = align)
+            }
+            // Beside the lyrics or queue there's only room for the player itself.
+            if (!compact) SoundInfo(track)
         }
         Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
         Text(
@@ -353,16 +500,111 @@ private fun TrackTitle(track: Track, compact: Boolean, modifier: Modifier = Modi
         if (!track.album.isNullOrBlank()) {
             Text(track.album!!, style = MaterialTheme.typography.titleSmall, color = AurralColors.Tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = align)
         }
-        player.error?.let { message ->
+        val controller by app.controlledFrom.collectAsState()
+        controller?.let { from ->
+            Row(
+                Modifier.padding(top = if (compact) 6.dp else 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (from.isPhone) Icon(Icons.Phone, null, Modifier.size(16.dp), tint = AurralColors.Subtle)
+                Text(
+                    "Controlled from ${from.name}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AurralColors.Subtle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        player.error?.takeIf { !waiting }?.let { message ->
             Text(message, style = MaterialTheme.typography.bodySmall, color = AurralColors.Error, maxLines = 2, textAlign = align, modifier = Modifier.padding(top = 8.dp))
         }
     }
 }
 
 /**
+ * A small "i" beside the song's format: amber when something keeps the song
+ * from sounding as good as its file. OK says what, and how to fix it.
+ */
+@Composable
+private fun SoundInfo(track: Track) {
+    val app = LocalApp.current
+    val player = LocalPlayer.current
+    val menu = LocalMenu.current
+    val nav = LocalNavigator.current
+    val settings by app.store.settings.collectAsState()
+    val path = rememberSoundPath()
+    val check = remember(track, settings, path, player.currentUsesFlacCopy()) {
+        soundCheck(app, track, player.currentUsesFlacCopy(), path)
+    } ?: return
+    var focused by remember { mutableStateOf(false) }
+    Surface(
+        onClick = {
+            menu.show(
+                check.title,
+                buildList {
+                    if (SoundFix.App in check.fixes) add(MenuItem("Open Playback settings", Icons.Settings) { nav.push(Route.SettingsPage(PAGE_PLAYBACK)) })
+                    if (SoundFix.Device in check.fixes) add(MenuItem("Open the Shield's settings", Icons.Settings) {
+                        runCatching { app.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    })
+                    add(MenuItem("Close", Icons.Close) {})
+                },
+                check.details,
+            )
+        },
+        modifier = Modifier.size(28.dp).onFocusChanged { focused = it.isFocused }.rememberFocus("np:sound"),
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
+            focusedContainerColor = AurralColors.Brand,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.1f),
+    ) {
+        Icon(
+            Icons.Info,
+            contentDescription = if (check.reduced) "Sound quality: not at full quality" else "Sound quality",
+            modifier = Modifier.align(Alignment.Center).size(18.dp),
+            tint = when {
+                focused -> androidx.compose.ui.graphics.Color.Black
+                check.reduced -> AurralColors.Warning
+                else -> AurralColors.Subtle
+            },
+        )
+    }
+}
+
+/** What the device does with the sound, read again when its settings or outputs change. */
+@Composable
+private fun rememberSoundPath(): SoundPath {
+    val app = LocalApp.current
+    var path by remember { mutableStateOf(soundPath(app)) }
+    DisposableEffect(Unit) {
+        val main = Handler(Looper.getMainLooper())
+        val setting = object : ContentObserver(main) {
+            override fun onChange(selfChange: Boolean) { path = soundPath(app) }
+        }
+        val outputs = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) { path = soundPath(app) }
+            override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>?) { path = soundPath(app) }
+        }
+        val audio = app.getSystemService(AudioManager::class.java)
+        app.contentResolver.registerContentObserver(Settings.Global.getUriFor(SHIELD_SOUND_SETTING), false, setting)
+        audio?.registerAudioDeviceCallback(outputs, main)
+        onDispose {
+            app.contentResolver.unregisterContentObserver(setting)
+            audio?.unregisterAudioDeviceCallback(outputs)
+        }
+    }
+    return path
+}
+
+/**
  * The progress bar: the part played is a wave that ripples while the song
- * plays and lies flat when it's paused. Focus it, then Left and Right skip
- * ten seconds and OK pauses.
+ * plays and lies flat when it's paused. Focus it, then Left and Right move a
+ * marker with its time above it, while the song plays on. OK jumps there;
+ * Back, leaving the bar or a few seconds without a press forgets it. With no
+ * marker out, OK pauses.
  */
 @Composable
 private fun SeekBar() {
@@ -371,6 +613,19 @@ private fun SeekBar() {
     val duration = player.durationMs.takeIf { it > 0 } ?: player.current?.durationMs ?: 0L
     val interaction = androidx.compose.runtime.remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    var target by remember(player.current?.key) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(target, focused) {
+        if (focused) delay(10_000)
+        target = null
+    }
+    BackHandler(enabled = target != null) { target = null }
+    fun move(direction: Int, held: Boolean) {
+        if (duration <= 0 || !player.canMove) return
+        // Held, the presses come many times a second, in steps that cross a long mix as fast as a song.
+        val step = if (held) maxOf(4_000L, duration / 60) else 10_000L
+        // Short of the very end, which would skip to the next song.
+        target = ((target ?: player.position()) + direction * step).coerceIn(0, (duration - 1_000).coerceAtLeast(0))
+    }
     val fill by animateColorAsState(if (focused) AurralColors.BrandStrong else AurralColors.Brand, label = "seek")
     val rest by animateColorAsState(if (focused) AurralColors.Tertiary else AurralColors.SurfaceHigh, label = "rest")
     val fraction = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
@@ -389,6 +644,7 @@ private fun SeekBar() {
     )
 
     Column(Modifier.fillMaxWidth()) {
+        target?.let { SeekTime(formatDuration(it), it.toFloat() / duration) }
         Canvas(
             Modifier
                 .fillMaxWidth()
@@ -396,9 +652,17 @@ private fun SeekBar() {
                 .onKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
                     when (event.key) {
-                        Key.DirectionLeft -> { player.seekBy(-10_000); true }
-                        Key.DirectionRight -> { player.seekBy(10_000); true }
-                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { player.toggle(); true }
+                        Key.DirectionLeft -> { move(-1, held = event.nativeKeyEvent.repeatCount > 0); true }
+                        Key.DirectionRight -> { move(1, held = event.nativeKeyEvent.repeatCount > 0); true }
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                            // Held down, it still counts once.
+                            if (event.nativeKeyEvent.repeatCount == 0) {
+                                val to = target
+                                if (to != null) player.moveTo(to) else player.toggle()
+                                target = null
+                            }
+                            true
+                        }
                         else -> false
                     }
                 }
@@ -437,17 +701,44 @@ private fun SeekBar() {
                 strokeWidth = (5.dp + 1.dp * thick).toPx(),
                 cap = StrokeCap.Round,
             )
+            // Where OK would jump to.
+            target?.let {
+                val x = size.width * (it.toFloat() / duration)
+                drawLine(AurralColors.Text, Offset(x, 0f), Offset(x, size.height), strokeWidth = 6.dp.toPx(), cap = StrokeCap.Round)
+            }
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
             Text(formatDuration(position), style = MaterialTheme.typography.bodySmall, color = AurralColors.Subtle)
             Spacer(Modifier.weight(1f))
             if (focused) {
-                Text("◀ ▶ skip 10 seconds", style = MaterialTheme.typography.bodySmall, color = AurralColors.Tertiary)
+                Text(if (target == null) "◀ ▶ find a place" else "OK to jump · Back to cancel", style = MaterialTheme.typography.bodySmall, color = AurralColors.Tertiary)
                 Spacer(Modifier.weight(1f))
             }
             Text(if (duration > 0) formatDuration(duration) else "--:--", style = MaterialTheme.typography.bodySmall, color = AurralColors.Subtle)
         }
     }
+}
+
+/** The time under the marker, in a bubble above the bar at [fraction] of its width. Takes no room of its own. */
+@Composable
+private fun SeekTime(time: String, fraction: Float) {
+    Text(
+        time,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+        color = AurralColors.Background,
+        maxLines = 1,
+        modifier = Modifier
+            .layout { measurable, constraints ->
+                val bubble = measurable.measure(Constraints())
+                layout(constraints.maxWidth, 0) {
+                    val x = (constraints.maxWidth * fraction - bubble.width / 2f).toInt()
+                    bubble.place(x.coerceIn(0, (constraints.maxWidth - bubble.width).coerceAtLeast(0)), -bubble.height - 4.dp.roundToPx())
+                }
+            }
+            .background(AurralColors.Text, RoundedCornerShape(8.dp))
+            .padding(horizontal = 12.dp, vertical = 3.dp),
+    )
 }
 
 /**
@@ -580,31 +871,93 @@ private fun LyricsPanel(
     }
 }
 
+/**
+ * The queue. Holding OK on a song still to come offers to move it: Up and
+ * Down then carry it along the queue, and OK or Back leaves it there.
+ */
 @Composable
 private fun QueuePanel(playFocus: FocusRequester) {
     val player = LocalPlayer.current
     val menu = LocalMenu.current
     val queue = player.queue
+    val ids = player.entryIds
     val state = rememberLazyListState(initialFirstVisibleItemIndex = (player.index - 1).coerceAtLeast(0))
-    Column {
-        LazyColumn(state = state, contentPadding = PaddingValues(bottom = 24.dp)) {
-            itemsIndexed(queue, key = { index, track -> "$index:${track.key}" }) { index, track ->
-                TrackRow(
-                    track,
-                    onClick = { player.skipTo(index) },
-                    onLongClick = {
-                        if (index != player.index) {
-                            menu.show(track.title, listOf(
-                                MenuItem("Play now", Icons.Play) { player.skipTo(index) },
-                                MenuItem("Remove from queue", Icons.Close) { player.removeAt(index) },
-                            ))
+    var moving by remember { mutableStateOf<String?>(null) }
+    // Whether OK went down since the move began: its release then ends the move.
+    var pressed by remember { mutableStateOf(false) }
+    // The song to put focus on after a change to the queue.
+    var focusId by remember { mutableStateOf<String?>(null) }
+    val rowFocus = remember { FocusRequester() }
+    LaunchedEffect(focusId, ids) {
+        val id = focusId ?: return@LaunchedEffect
+        if (id !in ids) return@LaunchedEffect
+        withFrameNanos {}
+        if (runCatching { rowFocus.requestFocus() }.getOrDefault(false)) focusId = null
+    }
+
+    val movingAt = moving?.let(ids::indexOf) ?: -1
+    // Its turn to play, or its removal from the phone, ends the move.
+    LaunchedEffect(movingAt, player.index) {
+        if (moving != null && movingAt <= player.index) moving = null
+        if (movingAt < 0) return@LaunchedEffect
+        // Keeps the song, with one more past it, on screen as it moves.
+        withFrameNanos {}
+        val row = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == movingAt } ?: return@LaunchedEffect state.scrollToItem(movingAt)
+        val over = row.offset + 2 * row.size - state.layoutInfo.viewportEndOffset
+        val under = row.offset - row.size - state.layoutInfo.viewportStartOffset
+        if (over > 0) state.animateScrollBy(over.toFloat()) else if (under < 0) state.animateScrollBy(under.toFloat())
+    }
+    BackHandler(enabled = moving != null) { moving = null }
+
+    LazyColumn(state = state, contentPadding = PaddingValues(bottom = 24.dp)) {
+        itemsIndexed(queue, key = { index, _ -> ids.getOrNull(index) ?: index }) { index, track ->
+            val id = ids.getOrNull(index)
+            val held = id != null && id == moving
+            TrackRow(
+                track,
+                onClick = { player.skipTo(index) },
+                onLongClick = {
+                    if (index != player.index) {
+                        menu.show(track.title, buildList {
+                            add(MenuItem("Play now", Icons.Play) { player.skipTo(index) })
+                            if (index > player.index) {
+                                if (index > player.index + 1) add(MenuItem("Play next", Icons.PlayNext) {
+                                    player.move(index, player.index + 1)
+                                    focusId = id
+                                })
+                                if (queue.size - player.index > 2) add(MenuItem("Move", Icons.Sort) {
+                                    pressed = false
+                                    moving = id
+                                })
+                            }
+                            add(MenuItem("Remove from queue", Icons.Close) {
+                                focusId = ids.getOrNull(index + 1) ?: ids.getOrNull(index - 1)
+                                player.removeAt(index)
+                            })
+                        })
+                    }
+                },
+                modifier = Modifier
+                    .focusProperties { left = playFocus }
+                    .then(if (id != null && id == focusId) Modifier.focusRequester(rowFocus) else Modifier)
+                    .onPreviewKeyEvent { event ->
+                        if (!held) return@onPreviewKeyEvent false
+                        val down = event.type == KeyEventType.KeyDown
+                        when (event.key) {
+                            Key.DirectionUp -> { if (down) player.move(index, index - 1); true }
+                            Key.DirectionDown -> { if (down) player.move(index, index + 1); true }
+                            Key.DirectionLeft, Key.DirectionRight -> true
+                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                                if (down) pressed = true else if (pressed) moving = null
+                                true
+                            }
+                            else -> false
                         }
-                    },
-                    modifier = Modifier.focusProperties { left = playFocus }.then(if (index < player.index) Modifier.alpha(0.5f) else Modifier),
-                    focusKey = "np:q:$index",
-                    status = if (index == player.index) "Playing" else null,
-                )
-            }
+                    }
+                    .then(if (index < player.index) Modifier.alpha(0.5f) else Modifier),
+                focusKey = "np:q:${id ?: index}",
+                status = if (held) "▲ ▼ to move, OK to drop" else if (index == player.index) "Playing" else null,
+            )
         }
     }
 }
@@ -618,11 +971,26 @@ private fun PanelFrame(
     modifier: Modifier = Modifier,
     showClose: Boolean = true,
     enterAtClose: Boolean = false,
+    /** Empties the queue after the playing song; asks first. */
+    onClear: (() -> Unit)? = null,
     content: @Composable (closeFocus: FocusRequester) -> Unit,
 ) {
     val closeFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         runCatching { closeFocus.requestFocus() }
+    }
+    val menu = LocalMenu.current
+    val player = LocalPlayer.current
+    val clearFocus = remember { FocusRequester() }
+    val upcoming = player.queue.size - 1 - player.index
+    val canClear = onClear != null && upcoming > 0
+    // Clear goes away with the songs, so focus moves off it first.
+    var clearing by remember { mutableStateOf(false) }
+    LaunchedEffect(clearing) {
+        if (!clearing) return@LaunchedEffect
+        runCatching { closeFocus.requestFocus() }
+        onClear?.invoke()
+        clearing = false
     }
     Column(
         modifier
@@ -633,6 +1001,20 @@ private fun PanelFrame(
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            if (canClear) {
+                ActionButton(
+                    "Clear",
+                    null,
+                    {
+                        menu.show(if (upcoming == 1) "Clear the song up next?" else "Clear the $upcoming songs up next?", listOf(
+                            MenuItem("Clear", Icons.Close) { clearing = true },
+                            MenuItem("Cancel", null) {},
+                        ))
+                    },
+                    Modifier.padding(end = 10.dp).focusRequester(clearFocus).focusProperties { left = playFocus },
+                    compact = true,
+                )
+            }
             // Hidden rather than removed, so the header keeps its height.
             ActionButton(
                 null,
@@ -640,7 +1022,7 @@ private fun PanelFrame(
                 onClose,
                 Modifier
                     .focusRequester(closeFocus)
-                    .focusProperties { left = playFocus; canFocus = showClose }
+                    .focusProperties { left = if (canClear) clearFocus else playFocus; canFocus = showClose }
                     .alpha(if (showClose) 1f else 0f),
                 compact = true,
             )

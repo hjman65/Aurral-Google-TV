@@ -28,7 +28,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -39,13 +42,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Tab
 import androidx.tv.material3.TabRow
 import androidx.tv.material3.Text
+import com.aurral.tv.core.Alphabet
 import com.aurral.tv.core.LibAlbum
 import com.aurral.tv.core.LibArtist
 import com.aurral.tv.core.Track
@@ -60,6 +66,7 @@ import com.aurral.tv.ui.LocalApp
 import com.aurral.tv.ui.LocalMenu
 import com.aurral.tv.ui.LocalNavigator
 import com.aurral.tv.ui.components.ActionButton
+import com.aurral.tv.ui.components.AlphabetStrip
 import com.aurral.tv.ui.components.motionIn
 import com.aurral.tv.ui.components.EmptyView
 import com.aurral.tv.ui.components.ErrorView
@@ -71,6 +78,7 @@ import com.aurral.tv.ui.components.TrackRow
 import com.aurral.tv.ui.components.rememberFocus
 import com.aurral.tv.ui.nav.Route
 import com.aurral.tv.ui.rememberActions
+import kotlinx.coroutines.launch
 
 private data class Sort(val label: String, val sort: String, val direction: String = "asc")
 
@@ -234,6 +242,67 @@ private fun FilterBar(state: FilterState, modifier: Modifier = Modifier, first: 
     }
 }
 
+/** A list beside its [AlphabetStrip], and what ties the two together. */
+private class Letters(val show: Boolean, val here: MutableIntState, val target: MutableIntState, val focus: FocusRequester) {
+    /** For each item: notes when it has focus, and lets a jump, or Left from the strip, give it focus. */
+    fun item(index: Int): Modifier = if (!show) Modifier else Modifier
+        .onFocusChanged { if (it.hasFocus) { here.intValue = index; target.intValue = index } }
+        .then(if (index == target.intValue) Modifier.focusRequester(focus) else Modifier)
+}
+
+/**
+ * [content] with the alphabet to its right, when the list is ordered by name
+ * and long enough to need it. [nameOf] gives what an item is ordered by, and
+ * [scrollTo] brings one on screen.
+ */
+@Composable
+private fun <T> WithAlphabet(
+    list: Paged<T>,
+    sort: Sort,
+    nameOf: (T) -> String,
+    scrollTo: suspend (Int) -> Unit,
+    content: @Composable (Letters) -> Unit,
+) {
+    val app = LocalApp.current
+    val scope = rememberCoroutineScope()
+    val here = remember(list) { mutableIntStateOf(0) }
+    val target = remember(list) { mutableIntStateOf(0) }
+    val focus = remember(list) { FocusRequester() }
+    var finding by remember(list) { mutableStateOf(false) }
+    val descending = sort.direction == "desc"
+    val show = (sort.sort == "name" || sort.sort == "artist") && (list.total ?: list.items.size) > 24
+    Box(Modifier.fillMaxSize()) {
+        content(remember(list, show) { Letters(show, here, target, focus) })
+        if (show) {
+            AlphabetStrip(
+                current = list.items.getOrNull(here.intValue)?.let { Alphabet.letterOf(nameOf(it)) } ?: Alphabet.OTHER,
+                descending = descending,
+                finding = finding,
+                list = focus,
+                onJump = { letter ->
+                    scope.launch {
+                        finding = true
+                        val index = try {
+                            list.loadUntil(app.scope) { items -> Alphabet.indexOf(items.map(nameOf), letter, descending) }
+                        } finally {
+                            finding = false
+                        }
+                        if (index == null) return@launch
+                        scrollTo(index)
+                        target.intValue = index
+                        // The item takes focus once the list has placed it.
+                        repeat(10) {
+                            withFrameNanos {}
+                            if (runCatching { focus.requestFocus() }.getOrDefault(false)) return@launch
+                        }
+                    }
+                },
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp, top = 12.dp, bottom = 27.dp),
+            )
+        }
+    }
+}
+
 /** Loads the next page when the focus nears the end of what is loaded. */
 @Composable
 private fun <T> LoadMoreWhenNear(list: Paged<T>, lastVisible: () -> Int) {
@@ -270,15 +339,22 @@ private fun AlbumGrid(filter: ListFilter, genre: String? = null) {
     val state = rememberLazyGridState()
     LoadMoreWhenNear(list) { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
     PagedState(list, if (filter.isDefault) "No albums yet" else "No albums match") {
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(170.dp),
-            state = state,
-            contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 12.dp, bottom = 48.dp),
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
-            verticalArrangement = Arrangement.spacedBy(26.dp),
-        ) {
-            itemsIndexed(list.items, key = { _, album -> album.id }) { index, album ->
-                AlbumCard(album, "album:${album.id}", primary = index == 0, width = Dp.Unspecified)
+        WithAlphabet(
+            list,
+            filter.sort,
+            nameOf = { if (filter.sort.sort == "artist") it.albumArtist.orEmpty() else it.title.orEmpty() },
+            scrollTo = { state.scrollToItem(it) },
+        ) { letters ->
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(170.dp),
+                state = state,
+                contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 12.dp, bottom = 48.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                verticalArrangement = Arrangement.spacedBy(26.dp),
+            ) {
+                itemsIndexed(list.items, key = { _, album -> album.id }) { index, album ->
+                    AlbumCard(album, "album:${album.id}", letters.item(index), primary = index == 0, width = Dp.Unspecified)
+                }
             }
         }
     }
@@ -296,15 +372,17 @@ private fun ArtistGrid(filter: ListFilter) {
     val state = rememberLazyGridState()
     LoadMoreWhenNear(list) { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
     PagedState(list, if (filter.isDefault) "No artists yet" else "No artists match") {
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(170.dp),
-            state = state,
-            contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 12.dp, bottom = 48.dp),
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
-            verticalArrangement = Arrangement.spacedBy(26.dp),
-        ) {
-            itemsIndexed(list.items, key = { _, artist -> artist.id }) { index, artist ->
-                LibArtistCard(artist, "artist:${artist.id}", primary = index == 0, width = Dp.Unspecified)
+        WithAlphabet(list, filter.sort, nameOf = { it.name.orEmpty() }, scrollTo = { state.scrollToItem(it) }) { letters ->
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(170.dp),
+                state = state,
+                contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 12.dp, bottom = 48.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                verticalArrangement = Arrangement.spacedBy(26.dp),
+            ) {
+                itemsIndexed(list.items, key = { _, artist -> artist.id }) { index, artist ->
+                    LibArtistCard(artist, "artist:${artist.id}", letters.item(index), primary = index == 0, width = Dp.Unspecified)
+                }
             }
         }
     }
@@ -341,19 +419,27 @@ private fun SongList(filter: ListFilter, filterBar: @Composable () -> Unit) {
         }
         filterBar()
         PagedState(list, if (filter.isDefault) "No songs yet" else "No songs match") {
-            LazyColumn(
-                state = state,
-                contentPadding = PaddingValues(start = ScreenPadding - 14.dp, end = ScreenPadding, top = 8.dp, bottom = 48.dp),
-            ) {
-                itemsIndexed(list.items, key = { _, track -> track.key }) { index, track ->
-                    TrackRow(
-                        track,
-                        onClick = { actions.play(list.items.toList(), index) },
-                        onLongClick = { actions.trackMenu(track, list.items.toList(), index) },
-                        showAlbum = true,
-                        focusKey = "song:${track.key}",
-                        primary = index == 0,
-                    )
+            WithAlphabet(
+                list,
+                filter.sort,
+                nameOf = { if (filter.sort.sort == "artist") it.artist else it.title },
+                scrollTo = { state.scrollToItem(it) },
+            ) { letters ->
+                LazyColumn(
+                    state = state,
+                    contentPadding = PaddingValues(start = ScreenPadding - 14.dp, end = ScreenPadding, top = 8.dp, bottom = 48.dp),
+                ) {
+                    itemsIndexed(list.items, key = { _, track -> track.key }) { index, track ->
+                        TrackRow(
+                            track,
+                            onClick = { actions.play(list.items.toList(), index) },
+                            onLongClick = { actions.trackMenu(track, list.items.toList(), index) },
+                            modifier = letters.item(index),
+                            showAlbum = true,
+                            focusKey = "song:${track.key}",
+                            primary = index == 0,
+                        )
+                    }
                 }
             }
         }

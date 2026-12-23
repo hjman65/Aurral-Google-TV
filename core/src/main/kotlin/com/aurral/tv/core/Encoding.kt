@@ -1,5 +1,6 @@
 package com.aurral.tv.core
 
+import java.net.URLDecoder
 import java.net.URLEncoder
 
 /**
@@ -30,6 +31,10 @@ fun favoriteEntityId(kind: String, identityKey: String): String =
     "$kind:${encodeURIComponent(identityKey).replace("%3A", ":")}"
 
 internal fun urlSegment(value: String): String = encodeURIComponent(value)
+
+/** Undoes [urlSegment]. A segment that was never encoded properly stays as it is. */
+internal fun decodeSegment(value: String): String =
+    runCatching { URLDecoder.decode(value.replace("+", "%2B"), "UTF-8") }.getOrDefault(value)
 
 // The Charset overload is Java 10 and Android 13; the name form works everywhere.
 internal fun urlQuery(value: String): String = URLEncoder.encode(value, "UTF-8")

@@ -15,6 +15,8 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CacheBitmapLoader
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.aurral.tv.MainActivity
@@ -35,6 +37,8 @@ class PlaybackService : MediaSessionService() {
     private lateinit var player: ExoPlayer
     private var reporter: PlaybackReporter? = null
     private var leveler: Leveler? = null
+    private var remote: RemotePlayback? = null
+    private lateinit var waitForServer: WaitForServer
 
     override fun onCreate() {
         super.onCreate()
@@ -42,7 +46,7 @@ class PlaybackService : MediaSessionService() {
         // Requests go through the app's client, which adds the session token for
         // the server's own origin only, so no URL carries it.
         val dataSource = OkHttpDataSource.Factory(app.http)
-        player = ExoPlayer.Builder(this)
+        player = ExoPlayer.Builder(this, ExactRenderersFactory(this))
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
@@ -51,7 +55,13 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+        waitForServer = WaitForServer(app, player).also { it.start() }
         player.addListener(FormatFallback())
+        player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
+                app.audioOutput = outputLabel(audioTrackConfig)
+            }
+        })
 
         val openApp = PendingIntent.getActivity(
             this,
@@ -71,8 +81,11 @@ class PlaybackService : MediaSessionService() {
             .setBitmapLoader(bitmapLoader)
             .setCallback(Callback())
             .build()
+        // A new player starts with an empty queue.
+        app.queueOrder.clear()
         reporter = PlaybackReporter(app, player).also { it.start() }
         leveler = Leveler(app, player).also { it.start() }
+        remote = RemotePlayback(app, player).also { it.start() }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -84,6 +97,8 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         reporter?.stop()
         leveler?.stop()
+        remote?.stop()
+        waitForServer.stop()
         session?.run {
             player.release()
             release()
@@ -122,7 +137,7 @@ class PlaybackService : MediaSessionService() {
             val options = MediaItems.options(app)
             val rebuilt = mediaItems.mapNotNull { item ->
                 val track = MediaItems.track(item) ?: return@mapNotNull null
-                MediaItems.build(track, api, options, MediaItems.isFlacCopy(item), MediaItems.isFromRadio(item))
+                MediaItems.build(track, api, options, MediaItems.isFlacCopy(item), MediaItems.isFromRadio(item), MediaItems.entryId(item))
             }
             return Futures.immediateFuture(rebuilt.toMutableList())
         }
@@ -130,8 +145,9 @@ class PlaybackService : MediaSessionService() {
 
     /**
      * Some TVs have no decoder for a file's codec, ALAC most often. Aurral can
-     * serve a FLAC copy instead, which every Android decoder plays. Anything
-     * else that fails skips to the next song rather than stopping the music.
+     * serve a FLAC copy instead, which every Android decoder plays. A lost
+     * connection waits for the server. Anything else that fails skips to the
+     * next song rather than stopping the music.
      */
     private inner class FormatFallback : Player.Listener {
         override fun onTracksChanged(tracks: Tracks) {
@@ -149,6 +165,8 @@ class PlaybackService : MediaSessionService() {
                 PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
                 PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
             )
+            // First: a lost connection says nothing about the song or its conversion.
+            if (waitForServer.handles(error)) return
             if (playOriginal()) return
             if (decoding && useFlacCopy()) return
             if (player.hasNextMediaItem()) {
@@ -168,7 +186,7 @@ class PlaybackService : MediaSessionService() {
             val position = player.currentPosition
             player.replaceMediaItem(
                 player.currentMediaItemIndex,
-                MediaItems.build(track, app.api.value, MediaItems.options(app), fromRadio = MediaItems.isFromRadio(item)),
+                MediaItems.build(track, app.api.value, MediaItems.options(app), fromRadio = MediaItems.isFromRadio(item), entryId = MediaItems.entryId(item)),
             )
             player.seekTo(position)
             player.prepare()
@@ -185,7 +203,14 @@ class PlaybackService : MediaSessionService() {
             val position = player.currentPosition
             player.replaceMediaItem(
                 player.currentMediaItemIndex,
-                MediaItems.build(track, app.api.value, MediaItems.options(app).copy(canConvertToFlac = true), flacCopy = true, fromRadio = MediaItems.isFromRadio(item)),
+                MediaItems.build(
+                    track,
+                    app.api.value,
+                    MediaItems.options(app).copy(canConvertToFlac = true),
+                    flacCopy = true,
+                    fromRadio = MediaItems.isFromRadio(item),
+                    entryId = MediaItems.entryId(item),
+                ),
             )
             player.seekTo(position)
             player.prepare()

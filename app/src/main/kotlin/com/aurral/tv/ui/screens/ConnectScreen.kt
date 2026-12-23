@@ -2,7 +2,6 @@ package com.aurral.tv.ui.screens
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -13,6 +12,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -148,7 +149,7 @@ fun ConnectScreen() {
         }
     }
 
-    Row(Modifier.fillMaxSize().padding(horizontal = 96.dp, vertical = 64.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxSize().padding(horizontal = 96.dp, vertical = 32.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Image(painterResource(R.drawable.ic_launcher_foreground), contentDescription = null, modifier = Modifier.size(140.dp))
             Text("Aurral TV", style = MaterialTheme.typography.displaySmall)
@@ -166,13 +167,22 @@ fun ConnectScreen() {
             )
         }
         Spacer(Modifier.width(64.dp))
-        Column(Modifier.weight(1.1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        // Under the fields and above the buttons, where it's seen however much
+        // is below. The column scrolls if a long message still doesn't fit.
+        val problem: @Composable () -> Unit = {
+            val message = error ?: signedOutReason
+            if (message != null) {
+                Text(message, style = MaterialTheme.typography.bodyLarge, color = if (error != null) AurralColors.Error else AurralColors.Warning)
+            }
+        }
+        // The padding gives a focused button at the edge room to grow.
+        Column(Modifier.weight(1.1f).verticalScroll(rememberScrollState()).padding(8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             when (step) {
                 Step.Address -> {
                     Text(if (addingServer) "Add another server" else "Connect to your server", style = MaterialTheme.typography.headlineSmall)
                     Text(
                         if (addingServer) {
-                            "For a separate Library on a second Aurral server. Enter its address, like 192.168.1.20:3002, then sign in. After that, change between servers with Switch user."
+                            "The address of your second Aurral server, like 192.168.1.20:3002. Change between servers later with Switch user."
                         } else {
                             "The address you open Aurral at, like 192.168.1.20:3001 or music.example.com."
                         },
@@ -188,6 +198,7 @@ fun ConnectScreen() {
                         onSubmit = ::connect,
                         focusRequester = addressFocus,
                     )
+                    problem()
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         ActionButton(if (busy) "Connecting…" else "Connect", null, ::connect, emphasized = true, enabled = !busy)
                         ActionButton(
@@ -234,6 +245,7 @@ fun ConnectScreen() {
                         )
                         TextInput(code, { code = it.uppercase() }, "Pairing code", keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done, onSubmit = ::signIn, focusRequester = codeFocus)
                     }
+                    problem()
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         ActionButton(if (busy) "Signing in…" else "Sign in", null, ::signIn, emphasized = true, enabled = !busy)
                         if (boot?.hasFeature("pairing") == true && boot.oidcOnly.not()) {
@@ -245,12 +257,6 @@ fun ConnectScreen() {
                         }
                         ActionButton("Change server", null, { step = Step.Address; error = null })
                     }
-                }
-            }
-            val message = error ?: signedOutReason
-            if (message != null) {
-                Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                    Text(message, style = MaterialTheme.typography.bodyLarge, color = if (error != null) AurralColors.Error else AurralColors.Warning)
                 }
             }
         }
