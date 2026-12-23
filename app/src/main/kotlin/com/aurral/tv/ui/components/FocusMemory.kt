@@ -123,3 +123,9 @@ fun Modifier.rememberFocus(key: String, primary: Boolean = false): Modifier = co
         }
     }
 }
+
+/**
+ * The side menu's entry for the section showing. Given as Left for the first
+ * item of a centred row, which would otherwise go to a card lower on the left.
+ */
+val LocalMenuEntryFocus = staticCompositionLocalOf<FocusRequester?> { null }

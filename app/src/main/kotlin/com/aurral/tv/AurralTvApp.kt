@@ -14,7 +14,10 @@ import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import com.aurral.tv.core.AurralApi
+import com.aurral.tv.core.HeldPlay
+import com.aurral.tv.core.PlayOutbox
 import com.aurral.tv.core.Session
+import com.aurral.tv.core.VoiceRequest
 import com.aurral.tv.core.connectWriterId
 import com.aurral.tv.core.defaultHttpClient
 import com.aurral.tv.core.forSession
@@ -27,6 +30,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -71,6 +75,18 @@ class AurralTvApp : Application(), SingletonImageLoader.Factory {
     /** Set while the music waits for the server to come back, to carry on where it was. */
     val waitingForServer = MutableStateFlow(false)
 
+    /** Something asked for by voice, for the signed-in screen to play. */
+    val voiceRequest = MutableStateFlow<VoiceRequest?>(null)
+
+    /** What Search should look for when it opens, after a request that matched nothing. */
+    val searchFor = MutableStateFlow<String?>(null)
+
+    /** Goes up when the user's playlists have changed, so screens showing them read them again. */
+    val playlistChanges = MutableStateFlow(0)
+
+    /** Plays the server hasn't been told about yet. Kept on the TV, so closing the app doesn't lose them. */
+    private val outbox by lazy { PlayOutbox(store.heldPlays, { store.heldPlays = it }) }
+
     /** Checks GitHub for a newer version when asked, from Settings → About. */
     val updater by lazy { com.aurral.tv.data.Updater(this, scope) }
 
@@ -109,6 +125,43 @@ class AurralTvApp : Application(), SingletonImageLoader.Factory {
         _api.value = api
         favoritesJob?.cancel()
         favoritesJob = scope.launch { favorites.load(api) }
+        // Any left from when the server was last out of reach.
+        sendPlays()
+    }
+
+    /** Tells the server of a play, now or as soon as it can be reached. */
+    fun recordPlay(play: HeldPlay) {
+        outbox.add(play)
+        sendPlays()
+    }
+
+    /** Sends any plays being held, each as the user it belongs to. */
+    fun sendPlays() {
+        if (outbox.size == 0) return
+        scope.launch {
+            outbox.flush { play ->
+                val current = store.session.value
+                val session = (listOfNotNull(current) + store.accounts.value)
+                    .firstOrNull { it.serverUrl == play.serverUrl && it.user?.id == play.userId } ?: return@flush false
+                val api = _api.value.takeIf { session === current } ?: AurralApi(http.forSession { session }, session.serverUrl)
+                api.recordPlay(play.track, play.playedAt, PLAY_SOURCE)
+                true
+            }
+        }
+    }
+
+    /**
+     * Has screens read the playlists again. Aurral answers a change before it
+     * has made it, so they look more than once.
+     */
+    fun playlistsChanged() {
+        scope.launch {
+            for (wait in listOf(400L, 1_200L, 3_000L)) {
+                delay(wait)
+                cache.invalidate("${_api.value?.serverUrl}|playlist")
+                playlistChanges.value += 1
+            }
+        }
     }
 
     fun signIn(session: Session) {
@@ -188,6 +241,9 @@ class AurralTvApp : Application(), SingletonImageLoader.Factory {
             .crossfade(true)
             .build()
 }
+
+/** What Aurral stores as a play's source. */
+private const val PLAY_SOURCE = "google-tv"
 
 /** Another of the account's players, as it's called there. */
 data class RemoteController(val clientId: String, val name: String, val isPhone: Boolean)

@@ -14,6 +14,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -55,6 +57,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -279,14 +282,31 @@ class MenuHost {
     var details by mutableStateOf<List<Pair<String, String>>>(emptyList())
         private set
 
+    /** Goes up at each menu, so one opened from another starts on its own first choice. */
+    internal var serial by mutableIntStateOf(0)
+        private set
+
+    internal class Prompt(val title: String, val placeholder: String, val initial: String, val confirm: String, val onText: (String) -> Unit)
+    internal var prompt by mutableStateOf<Prompt?>(null)
+        private set
+
+    /** Asks for a line of text; [onText] gets it trimmed and never blank. */
+    fun ask(title: String, placeholder: String, confirm: String, initial: String = "", onText: (String) -> Unit) {
+        dismiss()
+        prompt = Prompt(title, placeholder, initial, confirm, onText)
+    }
+
     fun show(title: String, items: List<MenuItem>, details: List<Pair<String, String>> = emptyList()) {
         if (items.isEmpty()) return
+        prompt = null
+        serial += 1
         this.title = title
         this.items = items
         this.details = details
     }
 
     fun dismiss() {
+        prompt = null
         title = null
         items = emptyList()
         details = emptyList()
@@ -295,12 +315,13 @@ class MenuHost {
 
 @Composable
 fun MenuDialog(host: MenuHost) {
+    host.prompt?.let { return PromptDialog(host, it) }
     val title = host.title ?: return
-    val first = remember(title) { FocusRequester() }
+    val first = remember(host.serial) { FocusRequester() }
     // The menu opens while OK is still held from the long press. Until OK is
     // pressed afresh, its repeats and its release are swallowed, so letting go
     // doesn't choose the first item.
-    var armed by remember(title) { mutableStateOf(false) }
+    var armed by remember(host.serial) { mutableStateOf(false) }
     Dialog(onDismissRequest = host::dismiss) {
         Column(
             Modifier
@@ -311,6 +332,8 @@ fun MenuDialog(host: MenuHost) {
                 }
                 .width(if (host.details.isEmpty()) 420.dp else 620.dp)
                 .background(AurralColors.Surface, RoundedCornerShape(20.dp))
+                // A long list, as of playlists, scrolls.
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -338,8 +361,39 @@ fun MenuDialog(host: MenuHost) {
             }
         }
     }
-    LaunchedEffect(title) {
+    LaunchedEffect(host.serial) {
         delay(50)
         runCatching { first.requestFocus() }
+    }
+}
+
+/** Asks for a line of text, such as a playlist's name. At the top of the screen, clear of the keyboard. */
+@Composable
+private fun PromptDialog(host: MenuHost, prompt: MenuHost.Prompt) {
+    val field = remember(prompt) { FocusRequester() }
+    var text by remember(prompt) { mutableStateOf(prompt.initial) }
+    fun submit() {
+        if (text.isBlank()) return
+        host.dismiss()
+        prompt.onText(text.trim())
+    }
+    Dialog(onDismissRequest = host::dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().padding(top = 36.dp), contentAlignment = Alignment.TopCenter) {
+            Column(
+                Modifier.width(620.dp).background(AurralColors.Surface, RoundedCornerShape(20.dp)).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(prompt.title, style = MaterialTheme.typography.titleMedium, maxLines = 2)
+                TextInput(text, { text = it.take(100) }, prompt.placeholder, onSubmit = ::submit, focusRequester = field)
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    ActionButton(prompt.confirm, Icons.Check, ::submit, emphasized = true, enabled = text.isNotBlank())
+                    ActionButton("Cancel", Icons.Close, host::dismiss)
+                }
+            }
+        }
+    }
+    LaunchedEffect(prompt) {
+        delay(50)
+        runCatching { field.requestFocus() }
     }
 }

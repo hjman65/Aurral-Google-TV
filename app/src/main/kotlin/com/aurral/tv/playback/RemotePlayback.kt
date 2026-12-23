@@ -48,7 +48,7 @@ import kotlinx.serialization.json.JsonPrimitive
  * the playback service runs: while the app is open, and while music plays
  * behind other apps.
  */
-class RemotePlayback(private val app: AurralTvApp, private val player: ExoPlayer) : Player.Listener {
+class RemotePlayback(private val app: AurralTvApp, private var player: ExoPlayer) : Player.Listener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var socket: PlayerConnectSocket? = null
 
@@ -118,6 +118,14 @@ class RemotePlayback(private val app: AurralTvApp, private val player: ExoPlayer
         player.removeListener(this)
         scope.cancel()
         app.controlledFrom.value = null
+    }
+
+    /** Shows and works [next] from now on. */
+    fun moveTo(next: ExoPlayer) {
+        player.removeListener(this)
+        player = next
+        next.addListener(this)
+        publish()
     }
 
     override fun onEvents(player: Player, events: Player.Events) = publish()

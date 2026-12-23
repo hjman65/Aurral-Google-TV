@@ -21,9 +21,18 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.aurral.tv.MainActivity
 import com.aurral.tv.aurralApp
+import com.aurral.tv.core.VoiceRequest
+import com.aurral.tv.core.findToPlay
+import com.aurral.tv.ui.screens.yourRadio
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
+import com.google.common.util.concurrent.SettableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
 
 /**
@@ -38,7 +47,13 @@ class PlaybackService : MediaSessionService() {
     private var reporter: PlaybackReporter? = null
     private var leveler: Leveler? = null
     private var remote: RemotePlayback? = null
+    private var crossfade: Crossfade? = null
+    private lateinit var songs: SongCache
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var waitForServer: WaitForServer
+    private val fallback = FormatFallback()
+    /** What each player hands to Android. The next song's starts before that song is the current one. */
+    private val outputs = HashMap<ExoPlayer, String>()
 
     override fun onCreate() {
         super.onCreate()
@@ -46,23 +61,12 @@ class PlaybackService : MediaSessionService() {
         // Requests go through the app's client, which adds the session token for
         // the server's own origin only, so no URL carries it.
         val dataSource = OkHttpDataSource.Factory(app.http)
-        player = ExoPlayer.Builder(this, ExactRenderersFactory(this))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
-            .setAudioAttributes(
-                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
-                true,
-            )
-            .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
-            .build()
+        songs = SongCache(app, dataSource)
+        player = newPlayer(ownsFocus = true)
         waitForServer = WaitForServer(app, player).also { it.start() }
-        player.addListener(FormatFallback())
-        player.addAnalyticsListener(object : AnalyticsListener {
-            override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
-                app.audioOutput = outputLabel(audioTrackConfig)
-            }
-        })
+        player.addListener(fallback)
 
+        val mix = VolumeMix(player)
         val openApp = PendingIntent.getActivity(
             this,
             0,
@@ -84,8 +88,54 @@ class PlaybackService : MediaSessionService() {
         // A new player starts with an empty queue.
         app.queueOrder.clear()
         reporter = PlaybackReporter(app, player).also { it.start() }
-        leveler = Leveler(app, player).also { it.start() }
+        val leveler = Leveler(app, player, mix).also { it.start() }
+        this.leveler = leveler
+        crossfade = Crossfade(
+            app, player, mix, leveler,
+            newPlayer = { newPlayer(ownsFocus = false) },
+            setOwnsFocus = { player, owns -> player.setAudioAttributes(MUSIC, owns) },
+            switchTo = ::switchTo,
+        ).also { it.start() }
+        songs.start { player }
         remote = RemotePlayback(app, player).also { it.start() }
+    }
+
+    /** The first player, or one for the next song in a crossfade, which gets audio focus once it takes over. */
+    private fun newPlayer(ownsFocus: Boolean): ExoPlayer {
+        val made = ExoPlayer.Builder(this, ExactRenderersFactory(this))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(songs.source))
+            .setAudioAttributes(MUSIC, ownsFocus)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+        made.addAnalyticsListener(object : AnalyticsListener {
+            override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
+                val label = outputLabel(audioTrackConfig)
+                outputs[made] = label
+                if (made === player) aurralApp.audioOutput = label
+            }
+
+            override fun onPlayerReleased(eventTime: AnalyticsListener.EventTime) {
+                outputs.remove(made)
+            }
+        })
+        return made
+    }
+
+    /** Has everything follow [next], which a crossfade has given the queue and started on its next song. */
+    private fun switchTo(next: ExoPlayer) {
+        player.removeListener(fallback)
+        player = next
+        next.addListener(fallback)
+        waitForServer.moveTo(next)
+        session?.player = next
+        reporter?.moveTo(next)
+        remote?.moveTo(next)
+        outputs[next]?.let { aurralApp.audioOutput = it }
+    }
+
+    private companion object {
+        val MUSIC: AudioAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -96,6 +146,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         reporter?.stop()
+        crossfade?.stop()
         leveler?.stop()
         remote?.stop()
         waitForServer.stop()
@@ -103,6 +154,8 @@ class PlaybackService : MediaSessionService() {
             player.release()
             release()
         }
+        songs.stop()
+        scope.cancel()
         session = null
         super.onDestroy()
     }
@@ -134,6 +187,10 @@ class PlaybackService : MediaSessionService() {
         ): ListenableFuture<MutableList<MediaItem>> {
             val app = aurralApp
             val api = app.api.value
+            // "Play …" from the Assistant arrives as a search, not a song.
+            mediaItems.singleOrNull()?.requestMetadata?.takeIf { it.searchQuery != null }?.let { asked ->
+                return search(voiceRequestOf(asked.searchQuery, asked.extras))
+            }
             val options = MediaItems.options(app)
             val rebuilt = mediaItems.mapNotNull { item ->
                 val track = MediaItems.track(item) ?: return@mapNotNull null
@@ -141,6 +198,29 @@ class PlaybackService : MediaSessionService() {
             }
             return Futures.immediateFuture(rebuilt.toMutableList())
         }
+    }
+
+    /** Songs for a spoken request; none leaves the queue as it is. */
+    private fun search(request: VoiceRequest): ListenableFuture<MutableList<MediaItem>> {
+        val app = aurralApp
+        val api = app.api.value ?: return Futures.immediateFailedFuture(IllegalStateException("Signed out"))
+        val found = SettableFuture.create<MutableList<MediaItem>>()
+        scope.launch {
+            try {
+                val tracks = if (request.isAnything) yourRadio(api) else api.findToPlay(request)?.tracks
+                val playable = tracks.orEmpty().filter { it.isPlayable }.let { if (request.shuffle) it.shuffled() else it }
+                if (playable.isEmpty()) {
+                    found.setException(NoSuchElementException("Nothing matches"))
+                } else {
+                    app.queueOrder.clear()
+                    val options = MediaItems.options(app)
+                    found.set(playable.map { MediaItems.build(it, api, options) }.toMutableList())
+                }
+            } catch (e: Exception) {
+                found.setException(e)
+            }
+        }
+        return found
     }
 
     /**

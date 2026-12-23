@@ -33,6 +33,56 @@ data class PlaybackSettings(
     val keepScreenOnWithLyrics: Boolean = true,
     /** Seconds without the remote before Now Playing dims to a drifting cover; 0 for never. */
     val idleAfterSeconds: Int = 30,
+    /** How far the idle cover moves about. */
+    val idleDrift: IdleDrift = IdleDrift.SMALL,
+    /** How bright the idle cover and title are, in percent. */
+    val idleBrightness: Int = 60,
+    /** Seconds one song fades into the next; 0 for no crossfade. */
+    val crossfadeSeconds: Int = 0,
+    /** How many songs ahead to keep on the TV, for when the server or network drops; 0 for none. */
+    val songsKeptAhead: Int = 3,
+)
+
+@Serializable
+enum class IdleDrift { OFF, SMALL, MEDIUM, LARGE }
+
+/** What is behind the app's pages. */
+@Serializable
+enum class AppBackground {
+    /** Aurral's near-black, or near-white in light mode. */
+    PLAIN,
+    /** Black, or white. */
+    PURE,
+    /** A wash of the primary color. */
+    COLOR,
+    /** The playing song's cover, blurred. */
+    COVER,
+}
+
+/** What is behind Now Playing. */
+@Serializable
+enum class PlayerBackground {
+    /** The cover, faded far back but sharp. */
+    FADED,
+    /** The cover, blurred. */
+    COVER,
+    COLOR,
+    PLAIN,
+}
+
+/** How the app looks on this TV. Colors are 0xRRGGBB. */
+@Serializable
+data class Appearance(
+    /** Dark text on a light background, rather than light on dark. */
+    val light: Boolean = false,
+    /** The primary color; null for Aurral's green. */
+    val accent: Int? = null,
+    /** The last color the user made, kept while they try others. */
+    val custom: Int? = null,
+    val background: AppBackground = AppBackground.PLAIN,
+    val playerBackground: PlayerBackground = PlayerBackground.FADED,
+    /** Now Playing's bar ripples while a song plays, rather than lying flat. */
+    val wavyBar: Boolean = true,
 )
 
 /** A Library tab's filter and order, kept between launches. */
@@ -62,6 +112,19 @@ class AppStore(private val prefs: SharedPreferences) {
     private val _settings = MutableStateFlow(readSettings())
     val settings: StateFlow<PlaybackSettings> = _settings.asStateFlow()
 
+    private val _appearance = MutableStateFlow(
+        prefs.getString(KEY_APPEARANCE, null)?.let {
+            runCatching { AurralJson.decodeFromString(Appearance.serializer(), it) }.getOrNull()
+        } ?: Appearance(),
+    )
+    val appearance: StateFlow<Appearance> = _appearance.asStateFlow()
+
+    fun updateAppearance(change: (Appearance) -> Appearance) {
+        val next = change(_appearance.value)
+        prefs.edit().putString(KEY_APPEARANCE, AurralJson.encodeToString(Appearance.serializer(), next)).apply()
+        _appearance.value = next
+    }
+
     private var libraryFilters: Map<String, LibraryFilter> = prefs.getString(KEY_LIBRARY_FILTERS, null)?.let {
         runCatching { AurralJson.decodeFromString<Map<String, LibraryFilter>>(it) }.getOrNull()
     } ?: emptyMap()
@@ -78,6 +141,11 @@ class AppStore(private val prefs: SharedPreferences) {
     var lastAddress: String
         get() = prefs.getString(KEY_ADDRESS, "") ?: ""
         set(value) = prefs.edit().putString(KEY_ADDRESS, value).apply()
+
+    /** Plays the server hasn't taken yet, as [com.aurral.tv.core.PlayOutbox] writes them. */
+    var heldPlays: String?
+        get() = prefs.getString(KEY_HELD_PLAYS, null)
+        set(value) = prefs.edit().putString(KEY_HELD_PLAYS, value).apply()
 
     /** Four hex digits made once, to tell this TV from another of the same name. */
     val deviceTag: String by lazy {
@@ -124,10 +192,12 @@ class AppStore(private val prefs: SharedPreferences) {
     private companion object {
         const val KEY_SESSION = "session"
         const val KEY_SETTINGS = "settings"
+        const val KEY_APPEARANCE = "appearance"
         const val KEY_AUTOPLAY = "autoplay"
         const val KEY_ADDRESS = "lastAddress"
         const val KEY_LIBRARY_FILTERS = "libraryFilters"
         const val KEY_ACCOUNTS = "accounts"
         const val KEY_DEVICE_TAG = "deviceTag"
+        const val KEY_HELD_PLAYS = "heldPlays"
     }
 }

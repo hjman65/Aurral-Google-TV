@@ -3,7 +3,6 @@
 package com.aurral.tv.ui
 
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.unit.Density
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -23,7 +22,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.focusGroup
-import androidx.compose.ui.platform.LocalFocusManager
 import com.aurral.tv.ui.components.MotionMs
 import com.aurral.tv.ui.components.motionIn
 import androidx.activity.compose.BackHandler
@@ -48,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -66,12 +65,17 @@ import androidx.tv.material3.NavigationDrawerScope
 import androidx.tv.material3.Text
 import androidx.tv.material3.rememberDrawerState
 import com.aurral.tv.aurralApp
+import com.aurral.tv.core.AurralApi
+import com.aurral.tv.data.AppBackground
 import com.aurral.tv.playback.PlayerController
+import com.aurral.tv.ui.components.ColorBackdrop
+import com.aurral.tv.ui.components.CoverBackdrop
 import com.aurral.tv.ui.components.Artwork
 import com.aurral.tv.ui.components.FocusScreen
 import com.aurral.tv.ui.components.FocusReturn
 import com.aurral.tv.ui.components.KeyboardLift
 import com.aurral.tv.ui.components.LocalFocusReturn
+import com.aurral.tv.ui.components.LocalMenuEntryFocus
 import com.aurral.tv.ui.components.MenuDialog
 import com.aurral.tv.ui.components.MenuHost
 import com.aurral.tv.ui.components.MotionIn
@@ -108,6 +112,7 @@ fun AppRoot(player: PlayerController, nowPlayingRequests: Int) {
 
     CompositionLocalProvider(LocalApp provides app, LocalPlayer provides player, LocalMenu provides menu) {
         Box(Modifier.fillMaxSize().background(AurralColors.Background)) {
+            AppBackdrop(player, api)
             val signedIn = session
             val currentApi = api
             val askWho by app.askWhoIsListening.collectAsState()
@@ -141,6 +146,12 @@ fun AppRoot(player: PlayerController, nowPlayingRequests: Int) {
                         if (nowPlayingRequests > 0 && player.hasQueue) nav.push(Route.NowPlaying)
                     }
                     CompositionLocalProvider(LocalApi provides currentApi, LocalSession provides signedIn, LocalNavigator provides nav) {
+                        val request by app.voiceRequest.collectAsState()
+                        val actions = rememberActions()
+                        LaunchedEffect(request) {
+                            request?.let(actions::playSpoken)
+                            app.voiceRequest.value = null
+                        }
                         AppShell(nav, player)
                     }
                 }
@@ -149,6 +160,17 @@ fun AppRoot(player: PlayerController, nowPlayingRequests: Int) {
             ToastHost(app.toaster)
             UpdateNotice(app.updater)
         }
+    }
+}
+
+/** What is behind every page, as picked in Settings > Appearance. */
+@Composable
+private fun AppBackdrop(player: PlayerController, api: AurralApi?) {
+    val look by LocalApp.current.store.appearance.collectAsState()
+    when (look.background) {
+        AppBackground.PLAIN, AppBackground.PURE -> Unit
+        AppBackground.COLOR -> ColorBackdrop()
+        AppBackground.COVER -> CoverBackdrop(player.current?.artworkUrl, api)
     }
 }
 
@@ -167,7 +189,6 @@ private fun AppShell(nav: Navigator, player: PlayerController) {
         )
     }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
-    val focusManager = LocalFocusManager.current
     val focusReturn = remember { FocusReturn() }
     val songFocus = remember { FocusRequester() }
     val sectionFocus = remember(sections) { sections.associate { it.route to FocusRequester() } }
@@ -180,12 +201,16 @@ private fun AppShell(nav: Navigator, player: PlayerController) {
 
     val fullScreen = nav.current == Route.NowPlaying
     val holder = rememberSaveableStateHolder()
+    // Library opens afresh each time it is chosen from the menu, on its first tab,
+    // while Back from an album still returns to that album.
+    var libraryVisit by rememberSaveable { mutableIntStateOf(0) }
+    fun stateKey(index: Int) = nav.keyOf(index) + if (nav.stack[index] == Route.Library) "#$libraryVisit" else ""
     val content: @Composable () -> Unit = {
         val index = nav.stack.lastIndex
-        val key = nav.keyOf(index)
+        val key = stateKey(index)
         // Drop the saved state of screens that have left the stack.
         LaunchedEffect(nav.stack.size) {
-            val live = nav.stack.indices.map(nav::keyOf).toSet()
+            val live = nav.stack.indices.map(::stateKey).toSet()
             savedKeys.retainAll { k -> (k in live).also { if (!it) holder.removeState(k) } }
             savedKeys.add(key)
         }
@@ -196,7 +221,7 @@ private fun AppShell(nav: Navigator, player: PlayerController) {
         SideEffect { lastDepth = depth }
         holder.SaveableStateProvider(key) {
             MotionIn(key, offset = 48.dp * direction) {
-                CompositionLocalProvider(LocalFocusReturn provides focusReturn) { FocusScreen { Screen(nav.current) } }
+                CompositionLocalProvider(LocalFocusReturn provides focusReturn, LocalMenuEntryFocus provides sectionFocus[nav.section]) { FocusScreen { Screen(nav.current) } }
             }
         }
     }
@@ -232,7 +257,8 @@ private fun AppShell(nav: Navigator, player: PlayerController) {
                         }
                     }
                     .focusGroup(),
-                verticalArrangement = CenteredWithLastAtBottom,
+                // All together in the middle, with as much room above as below.
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
             ) {
                 // The playing song grows into the menu when playback starts and
                 // keeps its last look while it shrinks away.
@@ -271,40 +297,42 @@ private fun AppShell(nav: Navigator, player: PlayerController) {
                         selected = !fullScreen && nav.section == section.route,
                         label = section.label,
                         icon = section.icon,
-                        onClick = { nav.select(section.route) },
+                        onClick = {
+                            if (section.route == Route.Library) libraryVisit++
+                            nav.select(section.route)
+                        },
                         modifier = Modifier.focusRequester(sectionFocus.getValue(section.route)),
                     )
                 }
-                // Last, so it sits at the bottom of the menu.
                 DrawerEntry(selected = false, label = "Switch user", icon = Icons.Person, onClick = switchUserMenu())
             }
         },
     ) {
-        Box(Modifier.fillMaxSize().padding(start = if (fullScreen) 0.dp else RailWidth)) { KeyboardLift(content) }
-    }
-}
-
-/**
- * Centres the side menu's entries on the screen with the last one at the
- * bottom, moving the rest up only when a playing song leaves too little room.
- */
-private object CenteredWithLastAtBottom : Arrangement.Vertical {
-    override val spacing = 8.dp
-
-    override fun Density.arrange(totalSize: Int, sizes: IntArray, outPositions: IntArray) {
-        if (sizes.isEmpty()) return
-        val gap = spacing.roundToPx()
-        val last = sizes.lastIndex
-        val bottom = totalSize - sizes[last]
-        val group = sizes.sum() - sizes[last] + gap * (last - 1).coerceAtLeast(0)
-        var y = ((totalSize - group) / 2).coerceAtMost(bottom - gap - group).coerceAtLeast(0)
-        for (i in 0 until last) {
-            outPositions[i] = y
-            y += sizes[i] + gap
+        Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().padding(start = if (fullScreen) 0.dp else RailWidth)) { KeyboardLift(content) }
+            // A small handle at the edge of the closed menu, halfway down, to say that it opens.
+            // It waits for the menu to finish closing, then fades in; opening the menu clears it quickly.
+            val showHandle = !fullScreen && drawerState.currentValue == DrawerValue.Closed
+            val handle by animateFloatAsState(
+                if (showHandle) 1f else 0f,
+                if (showHandle) tween(600, delayMillis = 300, easing = FastOutSlowInEasing) else tween(100),
+                label = "menu handle",
+            )
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    // In the strip between the entries' highlight and the page.
+                    .padding(start = RailWidth - 8.dp)
+                    .size(width = 3.dp, height = 28.dp)
+                    .alpha(handle)
+                    .background(ClosedMenuColor, RoundedCornerShape(50)),
+            )
         }
-        outPositions[last] = bottom
     }
 }
+
+/** The icons of the closed menu, and the handle beside them. */
+private val ClosedMenuColor get() = AurralColors.Text.copy(alpha = 0.4f)
 
 @Composable
 private fun NavigationDrawerScope.DrawerEntry(
@@ -329,8 +357,9 @@ private fun NavigationDrawerScope.DrawerEntry(
         },
         supportingContent = supporting?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
         colors = NavigationDrawerItemDefaults.colors(
+            inactiveContentColor = ClosedMenuColor,
             focusedContainerColor = AurralColors.Brand,
-            focusedContentColor = androidx.compose.ui.graphics.Color.Black,
+            focusedContentColor = AurralColors.OnBrand,
             selectedContainerColor = AurralColors.SurfaceHigh,
             selectedContentColor = AurralColors.BrandStrong,
         ),

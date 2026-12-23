@@ -32,10 +32,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.aurral.tv.core.Track
+import com.aurral.tv.data.IdleDrift
 import com.aurral.tv.ui.Icons
 import com.aurral.tv.ui.components.Artwork
 import kotlinx.coroutines.delay
@@ -43,17 +45,26 @@ import kotlinx.coroutines.withContext
 
 private const val DRIFT_EVERY_MS = 60_000L
 
-/** How far the cover and title sit from the middle, in turn: enough to rest the screen, too little to look off-centre. */
-private val spots = listOf(0.dp to 0.dp, (-40).dp to (-22).dp, 40.dp to 22.dp, (-40).dp to 22.dp, 40.dp to (-22).dp)
+/** Each way from the middle in turn, by one drift. */
+private val spots = listOf(0 to 0, -1 to -1, 1 to 1, -1 to 1, 1 to -1)
+
+/** How far that is, across and down. Even the most keeps everything on screen. */
+private val IdleDrift.reach: Pair<Dp, Dp>
+    get() = when (this) {
+        IdleDrift.OFF -> 0.dp to 0.dp
+        IdleDrift.SMALL -> 8.dp to 6.dp
+        IdleDrift.MEDIUM -> 40.dp to 20.dp
+        IdleDrift.LARGE -> 130.dp to 40.dp
+    }
 
 /**
  * Now Playing when nobody has touched the remote for a while: only the cover
- * and title, dimmed on black in the middle of the screen. They glide a little
- * way every minute so nothing stays put long enough to mark the screen.
+ * and title, dimmed on black in the middle of the screen. They glide some
+ * way ([drift]) every minute so nothing stays put long enough to mark the screen.
  * While [visible] the player fades to black, and then the cover and title fade in.
  */
 @Composable
-internal fun IdleNowPlaying(track: Track, visible: Boolean) {
+internal fun IdleNowPlaying(track: Track, visible: Boolean, drift: IdleDrift, brightness: Int) {
     val black = remember { Animatable(0f) }
     val content = remember { Animatable(0f) }
     LaunchedEffect(visible) {
@@ -70,7 +81,12 @@ internal fun IdleNowPlaying(track: Track, visible: Boolean) {
         }
     }
     val shown by remember { derivedStateOf { black.value > 0f } }
-    if (visible || shown) IdleContent(track, Modifier.graphicsLayer { alpha = black.value }, Modifier.graphicsLayer { alpha = content.value })
+    if (visible || shown) {
+        IdleContent(
+            track.title, track.artist, track.artworkUrl, drift, brightness,
+            Modifier.graphicsLayer { alpha = black.value }, Modifier.graphicsLayer { alpha = content.value },
+        )
+    }
 }
 
 /** A TV set to hurry its animations still gets a slow fade: hurried, it looks like a jump. */
@@ -78,26 +94,40 @@ private object RealTime : MotionDurationScale {
     override val scaleFactor = 1f
 }
 
+/** The idle screen itself. [brightness] is in percent. */
 @Composable
-private fun IdleContent(track: Track, modifier: Modifier, contentModifier: Modifier) {
+internal fun IdleContent(
+    title: String,
+    artist: String,
+    artworkUrl: String?,
+    drift: IdleDrift,
+    brightness: Int,
+    modifier: Modifier = Modifier,
+    contentModifier: Modifier = Modifier,
+    driftEveryMs: Long = DRIFT_EVERY_MS,
+    driftMs: Int = 6_000,
+) {
     var spot by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(DRIFT_EVERY_MS)
+    LaunchedEffect(drift, driftEveryMs) {
+        spot = 0
+        while (drift != IdleDrift.OFF) {
+            delay(driftEveryMs)
             spot = (spot + 1) % spots.size
         }
     }
-    val x by animateDpAsState(spots[spot].first, tween(6_000, easing = FastOutSlowInEasing), label = "idle x")
-    val y by animateDpAsState(spots[spot].second, tween(6_000, easing = FastOutSlowInEasing), label = "idle y")
+    val x by animateDpAsState(drift.reach.first * spots[spot].first, tween(driftMs, easing = FastOutSlowInEasing), label = "idle x")
+    val y by animateDpAsState(drift.reach.second * spots[spot].second, tween(driftMs, easing = FastOutSlowInEasing), label = "idle y")
     Box(modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
         Column(
-            contentModifier.offset { IntOffset(x.roundToPx(), y.roundToPx()) }.widthIn(max = 640.dp).alpha(0.6f),
+            contentModifier.offset { IntOffset(x.roundToPx(), y.roundToPx()) }.widthIn(max = 640.dp).alpha(brightness.coerceIn(10, 100) / 100f),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Artwork(track.artworkUrl, Modifier.size(300.dp), sizeHint = 340.dp, placeholder = Icons.Note, shape = RoundedCornerShape(16.dp))
+            Artwork(artworkUrl, Modifier.size(300.dp), sizeHint = 340.dp, placeholder = Icons.Note, shape = RoundedCornerShape(16.dp))
             Spacer(Modifier.height(22.dp))
             Text(
-                track.title,
+                title,
+                // On black in light mode too: this screen is there to be dark.
+                color = Color.White,
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
@@ -105,7 +135,7 @@ private fun IdleContent(track: Track, modifier: Modifier, contentModifier: Modif
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(4.dp))
-            Text(track.artist, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(artist, color = Color.White, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

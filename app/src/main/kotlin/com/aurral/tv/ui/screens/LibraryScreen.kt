@@ -2,6 +2,9 @@
 
 package com.aurral.tv.ui.screens
 
+import com.aurral.tv.ui.components.tabColors
+import com.aurral.tv.ui.components.TitleTop
+import com.aurral.tv.ui.components.ScreenTitle
 import com.aurral.tv.core.toTracks
 import com.aurral.tv.data.LibraryFilter
 import com.aurral.tv.data.AppStore
@@ -23,7 +26,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -65,6 +67,7 @@ import com.aurral.tv.ui.Icons
 import com.aurral.tv.ui.LocalApp
 import com.aurral.tv.ui.LocalMenu
 import com.aurral.tv.ui.LocalNavigator
+import com.aurral.tv.ui.components.LocalMenuEntryFocus
 import com.aurral.tv.ui.components.ActionButton
 import com.aurral.tv.ui.components.AlphabetStrip
 import com.aurral.tv.ui.components.motionIn
@@ -73,7 +76,6 @@ import com.aurral.tv.ui.components.ErrorView
 import com.aurral.tv.ui.components.Loading
 import com.aurral.tv.ui.components.MenuItem
 import com.aurral.tv.ui.components.ScreenPadding
-import com.aurral.tv.ui.components.Shelf
 import com.aurral.tv.ui.components.TrackRow
 import com.aurral.tv.ui.components.rememberFocus
 import com.aurral.tv.ui.nav.Route
@@ -142,7 +144,7 @@ fun LibraryScreen() {
     // Playlists shows only to accounts allowed to open them.
     val canOpenPlaylists = LocalSession.current.user?.canOpenPlaylists != false
     val tabs = remember(canOpenPlaylists) {
-        listOfNotNull("Albums", "Artists", "Songs", TAB_PLAYLISTS.takeIf { canOpenPlaylists }, "Genres", "Favorites")
+        listOfNotNull("Albums", "Artists", "Songs", TAB_PLAYLISTS.takeIf { canOpenPlaylists }, "Genres")
     }
     var tabName by rememberSaveable { mutableStateOf(tabs.first()) }
     val tab = tabs.indexOf(tabName).coerceAtLeast(0)
@@ -151,20 +153,26 @@ fun LibraryScreen() {
     val albums = remember { FilterState("albums", sorts, store) }
     val artists = remember { FilterState("artists", artistSorts, store) }
     val songs = remember { FilterState("songs", sorts, store) }
-    // Down from a tab lands on its first filter, not whichever filter sits nearest below.
+    // Down from a tab lands on the first button under it, not whichever sits nearest.
     val firstFilter = remember { FocusRequester() }
-    val hasFilterBar = tabs[tab] == "Albums" || tabs[tab] == "Artists"
+    val menuEntry = LocalMenuEntryFocus.current
+    val hasButtons = tabs[tab] in listOf("Albums", "Artists", "Songs")
 
-    Column(Modifier.fillMaxSize().padding(top = 28.dp)) {
-        Row(Modifier.padding(horizontal = ScreenPadding), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Text("Library", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(end = 32.dp))
+    // The title and tabs are kept close together and near the top, to leave the room to the list.
+    Column(Modifier.fillMaxSize().padding(top = TitleTop)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = ScreenPadding), horizontalAlignment = Alignment.CenterHorizontally) {
+            ScreenTitle("Library")
             TabRow(selectedTabIndex = tab, modifier = Modifier.focusRestorer()) {
                 tabs.forEachIndexed { index, label ->
                     Tab(
                         selected = tab == index,
                         onFocus = { tabName = label },
+                        colors = tabColors(),
                         modifier = Modifier
-                            .focusProperties { if (hasFilterBar) down = firstFilter }
+                            .focusProperties {
+                                if (hasButtons) down = firstFilter
+                                if (index == 0 && menuEntry != null) left = menuEntry
+                            }
                             .rememberFocus("tab:$label", primary = index == tab),
                     ) {
                         Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
@@ -172,14 +180,13 @@ fun LibraryScreen() {
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(6.dp))
         // A tab's content slides in from the side the remote moved towards.
         var lastTab by remember { mutableIntStateOf(tab) }
         val direction = remember(tab) { if (tab < lastTab) -1 else 1 }
         SideEffect { lastTab = tab }
         Column(Modifier.fillMaxSize().motionIn(tab, offset = 40.dp * direction)) {
-            // Albums and Artists have no Play row, so their filters sit under the
-            // tabs; Songs puts them under Play and Shuffle.
+            // Songs draws its own, with Play and Shuffle on the same line.
             when (tabs[tab]) {
                 "Albums" -> FilterBar(albums, first = firstFilter)
                 "Artists" -> FilterBar(artists, first = firstFilter)
@@ -188,26 +195,35 @@ fun LibraryScreen() {
                 when (tabs[tab]) {
                     "Albums" -> AlbumGrid(albums.filter)
                     "Artists" -> ArtistGrid(artists.filter)
-                    "Songs" -> SongList(songs.filter) { FilterBar(songs, Modifier.padding(top = 10.dp)) }
+                    "Songs" -> SongList(songs, firstFilter)
                     TAB_PLAYLISTS -> PlaylistGrid()
-                    "Genres" -> GenreGrid()
-                    else -> FavoritesView()
+                    else -> GenreGrid()
                 }
             }
         }
     }
 }
 
-/** Three small buttons: all or favorites, a status, and the order. Each opens a menu. [first] is the first button, which the tabs move down to. */
+/** Three small buttons: all or favorites, a status, and the order. Each opens a menu. [first] is the first button, which the tabs move down to. [before] goes ahead of them on the same line; when its first button can take focus, [startsRow] is false and that button has [first] instead. */
 @Composable
-private fun FilterBar(state: FilterState, modifier: Modifier = Modifier, first: FocusRequester = remember { FocusRequester() }) {
+private fun FilterBar(
+    state: FilterState,
+    first: FocusRequester,
+    startsRow: Boolean = true,
+    before: @Composable () -> Unit = {},
+) {
+    val menuEntry = LocalMenuEntryFocus.current
     val menu = LocalMenu.current
     val all = "All ${state.noun}"
-    Row(modifier.padding(horizontal = ScreenPadding), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = ScreenPadding),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+    ) {
+        before()
         ActionButton(
             if (state.favorites) "Favorites" else all,
             if (state.favorites) Icons.Favorite else Icons.Library,
-            modifier = Modifier.focusRequester(first),
+            modifier = if (startsRow) Modifier.focusRequester(first).focusProperties { if (menuEntry != null) left = menuEntry } else Modifier,
             onClick = {
                 menu.show("Show", listOf(
                     MenuItem(all, if (!state.favorites) Icons.Check else null) { state.update(favorites = false) },
@@ -215,7 +231,7 @@ private fun FilterBar(state: FilterState, modifier: Modifier = Modifier, first: 
                 ))
             },
             focusKey = "filter:${state.noun}:show",
-            compact = true,
+            small = true,
         )
         ActionButton(
             statuses[state.status].label,
@@ -226,7 +242,7 @@ private fun FilterBar(state: FilterState, modifier: Modifier = Modifier, first: 
                 })
             },
             focusKey = "filter:${state.noun}:status",
-            compact = true,
+            small = true,
         )
         ActionButton(
             state.sortChoices[state.sort].label,
@@ -237,7 +253,7 @@ private fun FilterBar(state: FilterState, modifier: Modifier = Modifier, first: 
                 })
             },
             focusKey = "filter:${state.noun}:sort",
-            compact = true,
+            small = true,
         )
     }
 }
@@ -353,7 +369,8 @@ private fun AlbumGrid(filter: ListFilter, genre: String? = null) {
                 verticalArrangement = Arrangement.spacedBy(26.dp),
             ) {
                 itemsIndexed(list.items, key = { _, album -> album.id }) { index, album ->
-                    AlbumCard(album, "album:${album.id}", letters.item(index), primary = index == 0, width = Dp.Unspecified)
+                    // In the Library the tabs above take first focus; a genre page starts on its first album.
+                    AlbumCard(album, "album:${album.id}", letters.item(index), primary = genre != null && index == 0, width = Dp.Unspecified)
                 }
             }
         }
@@ -389,46 +406,67 @@ private fun ArtistGrid(filter: ListFilter) {
 }
 
 @Composable
-private fun SongList(filter: ListFilter, filterBar: @Composable () -> Unit) {
+private fun SongList(songs: FilterState, first: FocusRequester) {
+    val filter = songs.filter
     val actions = rememberActions()
+    val menuEntry = LocalMenuEntryFocus.current
     val list = paged<Track>("library/songs/${filter.key}", keyOf = { it.key }) { api, page ->
         val result = api.library(
             "tracks", page = page, pageSize = 100, sort = filter.sort.sort, direction = filter.sort.direction,
-            favorite = filter.favorites, status = filter.status.value, availableOnly = true,
+            favorite = filter.favorites, status = filter.status.value,
+            // Every favorite shows, even one whose file is missing.
+            availableOnly = !filter.favorites,
         )
         PageResult(result.toTracks(), result.hasMore, result.total)
     }
     val state = rememberLazyListState()
     LoadMoreWhenNear(list) { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
-    // The buttons stay when the list is empty, so a filter that matches
-    // nothing can be changed back.
     Column {
-        Row(Modifier.padding(horizontal = ScreenPadding, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            val empty = list.items.isEmpty()
-            ActionButton("Play", Icons.Play, { actions.play(list.items.toList()) }, emphasized = true, enabled = !empty, focusKey = "songs:play")
+        // One line for everything, to leave the room to the songs. With nothing to play the
+        // buttons only dim, so the line keeps still while a new filter loads.
+        val empty = list.items.isEmpty()
+        FilterBar(songs, first = first, startsRow = empty) {
+            ActionButton(
+                "Play",
+                Icons.Play,
+                { actions.play(list.items.toList()) },
+                if (empty) Modifier else Modifier.focusRequester(first).focusProperties { if (menuEntry != null) left = menuEntry },
+                emphasized = true,
+                enabled = !empty,
+                focusKey = "songs:play",
+                small = true,
+            )
             ActionButton(
                 "Shuffle",
                 Icons.Shuffle,
                 { shuffleLibrary(actions, filter.favorites, filter.status.value) },
+                Modifier.padding(end = 12.dp),
                 enabled = !empty,
                 focusKey = "songs:shuffle",
+                small = true,
             )
-            list.total?.let {
-                Text("$it songs", color = AurralColors.Subtle, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 14.dp))
-            }
         }
-        filterBar()
         PagedState(list, if (filter.isDefault) "No songs yet" else "No songs match") {
             WithAlphabet(
                 list,
                 filter.sort,
                 nameOf = { if (filter.sort.sort == "artist") it.artist else it.title },
-                scrollTo = { state.scrollToItem(it) },
+                // One past the count, which comes first in the list.
+                scrollTo = { state.scrollToItem(it + 1) },
             ) { letters ->
                 LazyColumn(
                     state = state,
-                    contentPadding = PaddingValues(start = ScreenPadding - 14.dp, end = ScreenPadding, top = 8.dp, bottom = 48.dp),
+                    contentPadding = PaddingValues(start = ScreenPadding - 14.dp, end = ScreenPadding, top = 6.dp, bottom = 48.dp),
                 ) {
+                    // In the list, so it scrolls away with the songs.
+                    item("count") {
+                        Text(
+                            list.total?.let(::songCount).orEmpty(),
+                            color = AurralColors.Subtle,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(start = 14.dp, bottom = 4.dp),
+                        )
+                    }
                     itemsIndexed(list.items, key = { _, track -> track.key }) { index, track ->
                         TrackRow(
                             track,
@@ -479,65 +517,20 @@ private fun GenreGrid() {
 }
 
 @Composable
-private fun FavoritesView() {
-    val actions = rememberActions()
-    val songs = query("favorites/songs", staleMs = 10_000) { api ->
-        val result = api.library("tracks", pageSize = 100, favorite = true, sort = "favorited", availableOnly = false)
-        result.toTracks()
-    }
-    val albums = query("favorites/albums", staleMs = 10_000) { api -> api.library("albums", pageSize = 60, favorite = true, sort = "favorited").albums }
-    val artists = query("favorites/artists", staleMs = 10_000) { api -> api.library("artists", pageSize = 60, favorite = true, sort = "favorited").artists }
-
-    val tracks = songs.data.orEmpty()
-    if (songs.data != null && albums.data != null && artists.data != null && tracks.isEmpty() && albums.data!!.isEmpty() && artists.data!!.isEmpty()) {
-        EmptyView("No favorites yet", "Long-press a song, album or artist and choose Add to favorites.")
-        return
-    }
-    if (songs.data == null && songs.loading) return Loading()
-    LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        albums.data?.takeIf { it.isNotEmpty() }?.let { list ->
-            item("albums") { Shelf("Albums") { items(list, key = { it.id }) { AlbumCard(it, "fav:album:${it.id}") } } }
-        }
-        artists.data?.takeIf { it.isNotEmpty() }?.let { list ->
-            item("artists") { Shelf("Artists") { items(list, key = { it.id }) { LibArtistCard(it, "fav:artist:${it.id}") } } }
-        }
-        if (tracks.isNotEmpty()) {
-            item("songs-header") {
-                Row(Modifier.padding(horizontal = ScreenPadding), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Text("Songs", style = MaterialTheme.typography.titleLarge)
-                    ActionButton("Play", Icons.Play, { actions.play(tracks) }, emphasized = true, focusKey = "fav:play", primary = true)
-                    ActionButton("Shuffle", Icons.Shuffle, { actions.play(tracks, shuffle = true) }, focusKey = "fav:shuffle")
-                }
-            }
-            itemsIndexed(tracks, key = { _, t -> "fav:${t.key}" }) { index, track ->
-                Box(Modifier.padding(start = ScreenPadding - 14.dp, end = ScreenPadding)) {
-                    TrackRow(
-                        track,
-                        onClick = { actions.play(tracks, index) },
-                        onLongClick = { actions.trackMenu(track, tracks, index) },
-                        showAlbum = true,
-                        focusKey = "fav:song:${track.key}",
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 fun GenreScreen(route: Route.Genre) {
-    Column(Modifier.fillMaxSize().padding(top = 28.dp)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = ScreenPadding, vertical = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Text(route.name, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-            val actions = rememberActions()
+    val actions = rememberActions()
+    val menuEntry = LocalMenuEntryFocus.current
+    Column(Modifier.fillMaxSize().padding(top = TitleTop)) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            ScreenTitle(route.name, Modifier.padding(bottom = 4.dp))
             ActionButton("Shuffle genre", Icons.Shuffle, {
                 actions.playLoaded(shuffle = true) { api ->
                     val result = api.library("tracks", pageSize = 100, genre = route.name, availableOnly = true)
                     result.toTracks()
                 }
-            }, emphasized = true, focusKey = "genre:shuffle")
+            }, Modifier.focusProperties { if (menuEntry != null) left = menuEntry }, emphasized = true, focusKey = "genre:shuffle", compact = true)
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(4.dp))
         AlbumGrid(ListFilter(favorites = false, status = statuses[0], sort = sorts[0]), genre = route.name)
     }
 }

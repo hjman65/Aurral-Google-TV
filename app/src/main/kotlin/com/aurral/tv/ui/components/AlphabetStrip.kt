@@ -100,7 +100,7 @@ fun AlphabetStrip(
                         Text(
                             if (finding) "Finding $letter…" else "$letter",
                             style = if (finding) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineMedium,
-                            color = androidx.compose.ui.graphics.Color.Black,
+                            color = AurralColors.OnBrand,
                             maxLines = 1,
                         )
                     }

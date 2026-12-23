@@ -35,13 +35,18 @@ Aurral TV plays your Aurral Library, flows and playlists on the TV, all from the
 ## Features
 
 - **Home**: continue the queue from any device, Your Radio, Shuffle Library, recent albums, Made for you, flows, playlists and recommendations.
-- **Library**: albums, artists, songs, playlists, genres and favorites, with filters, sorting and an A to Z strip for long lists.
+- **Library**: albums, artists, songs, playlists and genres, with filters (favorites, status), sorting and an A to Z strip for long lists.
 - **Albums and artists**: play, shuffle, radio and favorite; file types and bitrates; download missing songs. For music you don't have yet: discographies, previews, similar artists and requests.
+- **Voice search**: choose the microphone in Search and say a song, album or artist, or "play Kid A by Radiohead" to start it straight away.
+- **Playlists**: make, rename, reorder and delete them on the TV, and add songs or whole albums from the hold-OK menu.
 - **Search** as you type, your Library first. **Discover** flows and playlists to play or save.
 - **Now Playing**: queue you can reorder, synced lyrics, an idle screen, and the song's real format (such as FLAC 24/96). If the server drops out, the music waits and picks up where it left off.
-- **Activity**: downloads in progress and history.
+- **Activity**: follow downloads, and cancel one song, a whole album or everything queued; retry songs that failed.
 - **Original sound**: songs play at their own bit depth and sample rate, with no conversion by the app. Formats Android can't play (ALAC, APE, WavPack, DSD…) stream as FLAC.
+- **Crossfade** between songs, if you turn it on. Albums playing in order keep their own joins.
+- **Keeps going offline for a while**: the playing song and the next few are kept on the TV, so a server or Wi-Fi drop doesn't stop the music. Plays are saved and sent once the server is back.
 - **Phone control**: Pocket and Aurral's web player can play to the TV and run its queue.
+- **Your look**: dark or light mode, any primary color, backgrounds such as the playing cover blurred, and a wavy or standard progress bar, in **Settings → Appearance**. **Settings → Idle screen** sets when Now Playing dims, how far, and how much the cover drifts.
 - **Several users and servers**, switched without signing out.
 - **Background playback** with the remote's media keys, the TV's media controls and Google Assistant.
 - **Scrobbling** to ListenBrainz or Koito. A song counts after half its length or 4 minutes, like Pocket.
@@ -89,7 +94,7 @@ On TVs with **Wireless debugging** instead, choose **Pair device with pairing co
 
 | Button | Does |
 | --- | --- |
-| **OK** | Open or play. **Hold** for Play next, Add to queue, Start radio, Go to artist and more |
+| **OK** | Open or play. **Hold** for Play next, Add to queue, Add to playlist, Start radio, Go to artist and more |
 | **Back** | Go back, or to Home from a top-level page |
 | **Left** at a page's edge | Open the menu |
 | **Left / Right** on the progress bar | Find a place in the song; **OK** jumps there |
@@ -97,7 +102,8 @@ On TVs with **Wireless debugging** instead, choose **Pair device with pairing co
 
 ## Known limitations
 
-- Flows, playlists and server settings are created in Aurral's web app, which is also where downloads are cancelled, retried or approved. The TV app can request music.
+- Flows, smart playlists and server settings are created in Aurral's web app. Approving a download or choosing one by hand is also web-only.
+- Playlists that sync from another service can't have their songs changed.
 - English only.
 
 ## Development

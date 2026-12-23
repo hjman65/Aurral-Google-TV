@@ -1,5 +1,8 @@
 package com.aurral.tv.ui.screens
 
+import com.aurral.tv.ui.components.LocalCompactButtons
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.rememberCoroutineScope
@@ -114,7 +117,10 @@ fun DetailHeader(
                 )
             }
             Spacer(Modifier.height(18.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically, content = buttons)
+            // Small enough for a line of them beside the cover; more than fit go on to a second.
+            CompositionLocalProvider(LocalCompactButtons provides true) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { buttons() }
+            }
         }
     }
 }

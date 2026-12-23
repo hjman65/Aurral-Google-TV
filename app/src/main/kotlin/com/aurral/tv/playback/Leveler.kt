@@ -22,12 +22,16 @@ import kotlin.math.roundToInt
  * turned up by at most 6 dB with Android's loudness enhancer.
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-class Leveler(private val app: AurralTvApp, private val player: ExoPlayer) : Player.Listener {
+class Leveler(private val app: AurralTvApp, private var player: ExoPlayer, private val mix: VolumeMix) : Player.Listener {
     /** Aurral's answers by stream address, since two servers can share a path: a measurement, or null for none. */
     private val measured = HashMap<String, Double?>()
     private val asking = HashSet<String>()
     private var enhancer: LoudnessEnhancer? = null
     private var settingsJob: Job? = null
+
+    /** How far the current song is turned up, in hundredths of a decibel. */
+    var boostMb = 0
+        private set
 
     fun start() {
         player.addListener(this)
@@ -39,6 +43,17 @@ class Leveler(private val app: AurralTvApp, private val player: ExoPlayer) : Pla
         settingsJob?.cancel()
         enhancer?.release()
         enhancer = null
+    }
+
+    /** Levels [next] from now on. What turns the player before up, if anything, is the caller's to release. */
+    fun moveTo(next: ExoPlayer): LoudnessEnhancer? {
+        player.removeListener(this)
+        val before = enhancer
+        enhancer = null
+        player = next
+        next.addListener(this)
+        level()
+        return before
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = level()
@@ -90,8 +105,8 @@ class Leveler(private val app: AurralTvApp, private val player: ExoPlayer) : Pla
     }
 
     private fun setGain(gain: Double) {
-        player.volume = min(gain, 1.0).toFloat()
-        val boostMb = if (gain > 1.0) (2000 * log10(gain)).roundToInt() else 0
+        mix.level = min(gain, 1.0).toFloat()
+        boostMb = if (gain > 1.0) (2000 * log10(gain)).roundToInt() else 0
         if (boostMb <= 0) {
             enhancer?.enabled = false
             return

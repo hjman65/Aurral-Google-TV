@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -131,12 +132,20 @@ import com.aurral.tv.ui.components.rememberFocus
 import com.aurral.tv.ui.nav.Route
 import com.aurral.tv.ui.rememberActions
 import kotlin.math.PI
+import com.aurral.tv.data.PlayerBackground
+import com.aurral.tv.ui.components.ColorBackdrop
+import com.aurral.tv.ui.components.CoverBackdrop
 import kotlin.math.abs
 import kotlin.math.sin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 private enum class Panel { None, Lyrics, Queue }
+
+/** Where in the queue the remote was, for coming back from the player: a song's row, or null for the buttons at the top. */
+private class QueuePlace {
+    var row: FocusRequester? = null
+}
 
 private data class LyricsResult(val lyrics: Lyrics?)
 
@@ -171,11 +180,16 @@ fun NowPlayingScreen() {
     BackHandler(enabled = panel != Panel.None) { close() }
     // Whether the lyrics keep the sung line in view; a new song or panel follows again.
     var lyricsFollow by remember(track.key, panel) { mutableStateOf(true) }
+    // Down from the top of the queue was pressed: focus goes to the playing song.
+    var enterQueue by remember(panel) { mutableStateOf(false) }
+    val queuePlace = remember(panel) { QueuePlace() }
 
     // Left alone, the screen dims to a drifting cover. Not over lyrics, which
     // are there to be read, nor while focus is in the side menu or a dialog.
     val app = LocalApp.current
-    val idleAfter = app.store.settings.collectAsState().value.idleAfterSeconds
+    val settings by app.store.settings.collectAsState()
+    val look by app.store.appearance.collectAsState()
+    val idleAfter = settings.idleAfterSeconds
     val menu = LocalMenu.current
     var idle by remember { mutableStateOf(false) }
     var inside by remember { mutableStateOf(false) }
@@ -208,13 +222,20 @@ fun NowPlayingScreen() {
                 event.key == woke
             },
     ) {
-        // The cover, faded far back, tints the whole screen.
-        Artwork(track.artworkUrl, Modifier.fillMaxSize().alpha(0.18f), sizeHint = 256.dp, placeholder = Icons.Note, shape = RoundedCornerShape(0.dp))
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.horizontalGradient(listOf(AurralColors.Background.copy(alpha = 0.55f), AurralColors.Background.copy(alpha = 0.92f))),
-            ),
-        )
+        when (look.playerBackground) {
+            PlayerBackground.PLAIN -> Unit
+            PlayerBackground.COLOR -> ColorBackdrop()
+            PlayerBackground.COVER -> CoverBackdrop(track.artworkUrl, LocalApi.current)
+            // The cover, faded far back, tints the whole screen.
+            PlayerBackground.FADED -> {
+                Artwork(track.artworkUrl, Modifier.fillMaxSize().alpha(0.18f), sizeHint = 256.dp, placeholder = Icons.Note, shape = RoundedCornerShape(0.dp))
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.horizontalGradient(listOf(AurralColors.Background.copy(alpha = 0.55f), AurralColors.Background.copy(alpha = 0.92f))),
+                    ),
+                )
+            }
+        }
         // The panel that is open, or the one sliding away after it closes.
         var shown by remember { mutableStateOf(Panel.Lyrics) }
         if (panel != Panel.None) shown = panel
@@ -248,16 +269,20 @@ fun NowPlayingScreen() {
                     enterAtClose = shown == Panel.Lyrics && lyricsFollow,
                     modifier = Modifier.fillMaxSize(),
                     onClear = if (shown == Panel.Queue) ({ player.clearUpcoming() }) else null,
-                ) { closeFocus ->
+                    // A song in the queue has the header's buttons beside it.
+                    hideWhileBrowsing = shown == Panel.Queue,
+                    onDown = if (shown == Panel.Queue) ({ enterQueue = true }) else null,
+                    place = queuePlace.takeIf { shown == Panel.Queue },
+                ) { closeFocus, clear ->
                     when (shown) {
                         Panel.Lyrics -> LyricsPanel(track, lyricsFollow, { lyricsFollow = false }, { lyricsFollow = true }, close, closeFocus, playFocus)
-                        Panel.Queue -> QueuePanel(playFocus)
+                        Panel.Queue -> QueuePanel(playFocus, queuePlace, enterQueue, { enterQueue = false }, clear, close)
                         Panel.None -> Unit
                     }
                 }
             }
         }
-        IdleNowPlaying(track, idle)
+        IdleNowPlaying(track, idle, settings.idleDrift, settings.idleBrightness)
     }
     // Where Back doesn't arrive as a key.
     BackHandler(enabled = idle) { presses += 1; idle = false }
@@ -566,7 +591,7 @@ private fun SoundInfo(track: Track) {
             contentDescription = if (check.reduced) "Sound quality: not at full quality" else "Sound quality",
             modifier = Modifier.align(Alignment.Center).size(18.dp),
             tint = when {
-                focused -> androidx.compose.ui.graphics.Color.Black
+                focused -> AurralColors.OnBrand
                 check.reduced -> AurralColors.Warning
                 else -> AurralColors.Subtle
             },
@@ -601,13 +626,14 @@ private fun rememberSoundPath(): SoundPath {
 
 /**
  * The progress bar: the part played is a wave that ripples while the song
- * plays and lies flat when it's paused. Focus it, then Left and Right move a
+ * plays and lies flat when it's paused, or always flat if Settings says so. Focus it, then Left and Right move a
  * marker with its time above it, while the song plays on. OK jumps there;
  * Back, leaving the bar or a few seconds without a press forgets it. With no
  * marker out, OK pauses.
  */
 @Composable
 private fun SeekBar() {
+    val wavy = LocalApp.current.store.appearance.collectAsState().value.wavyBar
     val player = LocalPlayer.current
     val position = rememberPlaybackPosition(player)
     val duration = player.durationMs.takeIf { it > 0 } ?: player.current?.durationMs ?: 0L
@@ -627,7 +653,7 @@ private fun SeekBar() {
         target = ((target ?: player.position()) + direction * step).coerceIn(0, (duration - 1_000).coerceAtLeast(0))
     }
     val fill by animateColorAsState(if (focused) AurralColors.BrandStrong else AurralColors.Brand, label = "seek")
-    val rest by animateColorAsState(if (focused) AurralColors.Tertiary else AurralColors.SurfaceHigh, label = "rest")
+    val rest by animateColorAsState(if (focused) AurralColors.Tertiary else AurralColors.Text.copy(alpha = 0.16f), label = "rest")
     val fraction = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
     val moving = player.isPlaying && !player.isBuffering
     // The position arrives twice a second; the bar glides between readings,
@@ -637,9 +663,10 @@ private fun SeekBar() {
         if (abs(fraction - progress.value) > 0.04f) progress.snapTo(fraction)
         else progress.animateTo(fraction, tween(if (moving) 500 else 250, easing = LinearEasing))
     }
-    val wave by animateFloatAsState(if (moving) 1f else 0f, tween(600), label = "wave")
+    val wave by animateFloatAsState(if (moving && wavy) 1f else 0f, tween(600), label = "wave")
     val thick by animateFloatAsState(if (focused) 1f else 0f, tween(200), label = "focus")
-    val phase by rememberInfiniteTransition(label = "ripple").animateFloat(
+    // A flat bar has nothing to ripple, and so nothing to redraw every frame.
+    val phase = if (!wavy) null else rememberInfiniteTransition(label = "ripple").animateFloat(
         0f, 1f, infiniteRepeatable(tween(2600, easing = LinearEasing)), label = "phase",
     )
 
@@ -670,35 +697,39 @@ private fun SeekBar() {
         ) {
             val mid = size.height / 2
             val end = size.width * progress.value
-            val line = (4.dp + 2.dp * thick).toPx()
+            val line = (3.dp + 1.dp * thick).toPx()
             val gap = 6.dp.toPx()
             // What's left to play: a flat line.
             if (end + gap < size.width) {
                 drawLine(rest, Offset(end + gap, mid), Offset(size.width, mid), strokeWidth = line, cap = StrokeCap.Round)
             }
             // What's played: a wave that eases flat towards both ends.
-            if (end > 0f) {
+            val played = if (wavy) line + 0.5.dp.toPx() else line
+            // Short of the thumb's middle by its own round tip, which would poke out the other side.
+            val stop = end - played / 2
+            if (stop > 0f) {
                 val length = 64.dp.toPx()
                 val height = 3.5.dp.toPx() * wave
+                val shift = phase?.value ?: 0f
                 val path = Path()
                 val step = 3.dp.toPx()
                 var x = 0f
                 while (true) {
-                    val ease = minOf(1f, x / length, (end - x) / (length / 2)).coerceAtLeast(0f)
-                    val y = mid + sin((x / length - phase) * 2f * PI.toFloat()) * height * ease
+                    val ease = minOf(1f, x / length, (stop - x) / (length / 2)).coerceAtLeast(0f)
+                    val y = mid + sin((x / length - shift) * 2f * PI.toFloat()) * height * ease
                     if (x == 0f) path.moveTo(x, y) else path.lineTo(x, y)
-                    if (x >= end) break
-                    x = minOf(x + step, end)
+                    if (x >= stop) break
+                    x = minOf(x + step, stop)
                 }
-                drawPath(path, fill, style = Stroke(width = line + 1.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawPath(path, fill, style = Stroke(width = played, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
             // The thumb: a short upright bar, taller when focused.
-            val thumbHeight = (16.dp + 6.dp * thick).toPx()
+            val thumbHeight = (11.dp + 4.dp * thick).toPx()
             drawLine(
                 fill,
                 Offset(end, mid - thumbHeight / 2),
                 Offset(end, mid + thumbHeight / 2),
-                strokeWidth = (5.dp + 1.dp * thick).toPx(),
+                strokeWidth = (3.5.dp + 1.dp * thick).toPx(),
                 cap = StrokeCap.Round,
             )
             // Where OK would jump to.
@@ -707,14 +738,23 @@ private fun SeekBar() {
                 drawLine(AurralColors.Text, Offset(x, 0f), Offset(x, size.height), strokeWidth = 6.dp.toPx(), cap = StrokeCap.Round)
             }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-            Text(formatDuration(position), style = MaterialTheme.typography.bodySmall, color = AurralColors.Subtle)
-            Spacer(Modifier.weight(1f))
-            if (focused) {
-                Text(if (target == null) "◀ ▶ find a place" else "OK to jump · Back to cancel", style = MaterialTheme.typography.bodySmall, color = AurralColors.Tertiary)
+        Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            Row(Modifier.fillMaxWidth()) {
+                Text(formatDuration(position), style = MaterialTheme.typography.bodySmall, color = AurralColors.Subtle)
                 Spacer(Modifier.weight(1f))
+                Text(if (duration > 0) formatDuration(duration) else "--:--", style = MaterialTheme.typography.bodySmall, color = AurralColors.Subtle)
             }
-            Text(if (duration > 0) formatDuration(duration) else "--:--", style = MaterialTheme.typography.bodySmall, color = AurralColors.Subtle)
+            // Laid over the times and given no say in the height: its arrows come from a taller
+            // font, and the cover above would shrink to make room each time the bar is focused.
+            if (focused) {
+                Text(
+                    if (target == null) "◀ ▶" else "OK to jump · Back to cancel",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AurralColors.Tertiary,
+                    maxLines = 1,
+                    modifier = Modifier.matchParentSize().wrapContentSize(unbounded = true),
+                )
+            }
         }
     }
 }
@@ -839,20 +879,9 @@ private fun LyricsPanel(
                         // neither needs a trip to the top. They stack in a narrow column,
                         // kept on every line so text doesn't rewrap when they show, and
                         // the text reaches as near the right edge as the cover is to the
-                        // left. The stack takes no height of its own: it hangs over the
-                        // lines around it rather than pushing them apart.
-                        Column(
-                            Modifier
-                                // 64 outside the panel + 12 around the text + 13 + 36 = 125 dp from the
-                                // right edge, the cover's margin on the left on a 1080p TV.
-                                .padding(start = 13.dp)
-                                .width(36.dp)
-                                .layout { measurable, constraints ->
-                                    val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
-                                    layout(placeable.width, 0) { placeable.place(0, -placeable.height / 2) }
-                                },
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
+                        // left: 64 outside the panel + 12 around the text + 13 + 36 = 125 dp from
+                        // the right edge, the cover's margin on the left on a 1080p TV.
+                        SideButtons(start = 13.dp) {
                             if (here && synced && !following) {
                                 ActionButton(null, Icons.Refresh, {
                                     // Focus goes to the X at the top, as this button goes away.
@@ -872,11 +901,37 @@ private fun LyricsPanel(
 }
 
 /**
- * The queue. Holding OK on a song still to come offers to move it: Up and
- * Down then carry it along the queue, and OK or Back leaves it there.
+ * Buttons stacked beside a line of a panel. They take no height of their own,
+ * hanging over the lines around it rather than pushing them apart.
  */
 @Composable
-private fun QueuePanel(playFocus: FocusRequester) {
+private fun SideButtons(start: Dp, content: @Composable () -> Unit) {
+    Column(
+        Modifier
+            .padding(start = start)
+            .width(36.dp)
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+                layout(placeable.width, 0) { placeable.place(0, -placeable.height / 2) }
+            },
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) { content() }
+}
+
+/**
+ * The queue. Holding OK on a song still to come offers to move it: Up and
+ * Down then carry it along the queue, and OK or Back leaves it there.
+ * [entering] asks for focus on the playing song, wherever the list is.
+ */
+@Composable
+private fun QueuePanel(
+    playFocus: FocusRequester,
+    place: QueuePlace,
+    entering: Boolean,
+    onEntered: () -> Unit,
+    onClear: (() -> Unit)?,
+    onClose: () -> Unit,
+) {
     val player = LocalPlayer.current
     val menu = LocalMenu.current
     val queue = player.queue
@@ -890,9 +945,23 @@ private fun QueuePanel(playFocus: FocusRequester) {
     val rowFocus = remember { FocusRequester() }
     LaunchedEffect(focusId, ids) {
         val id = focusId ?: return@LaunchedEffect
-        if (id !in ids) return@LaunchedEffect
+        val at = ids.indexOf(id)
+        if (at < 0) return@LaunchedEffect
         withFrameNanos {}
-        if (runCatching { rowFocus.requestFocus() }.getOrDefault(false)) focusId = null
+        // Only rows on screen can take focus. The song before it stays in view too.
+        if (state.layoutInfo.visibleItemsInfo.none { it.index == at }) state.scrollToItem((at - 1).coerceAtLeast(0))
+        repeat(10) {
+            withFrameNanos {}
+            if (runCatching { rowFocus.requestFocus() }.getOrDefault(false)) {
+                focusId = null
+                return@LaunchedEffect
+            }
+        }
+    }
+    LaunchedEffect(entering) {
+        if (!entering) return@LaunchedEffect
+        focusId = ids.getOrNull(player.index)
+        onEntered()
     }
 
     val movingAt = moving?.let(ids::indexOf) ?: -1
@@ -909,55 +978,70 @@ private fun QueuePanel(playFocus: FocusRequester) {
     }
     BackHandler(enabled = moving != null) { moving = null }
 
-    LazyColumn(state = state, contentPadding = PaddingValues(bottom = 24.dp)) {
+    LazyColumn(state = state, contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
         itemsIndexed(queue, key = { index, _ -> ids.getOrNull(index) ?: index }) { index, track ->
             val id = ids.getOrNull(index)
             val held = id != null && id == moving
-            TrackRow(
-                track,
-                onClick = { player.skipTo(index) },
-                onLongClick = {
-                    if (index != player.index) {
-                        menu.show(track.title, buildList {
-                            add(MenuItem("Play now", Icons.Play) { player.skipTo(index) })
-                            if (index > player.index) {
-                                if (index > player.index + 1) add(MenuItem("Play next", Icons.PlayNext) {
-                                    player.move(index, player.index + 1)
-                                    focusId = id
+            // As with the lyrics, the song the remote is on has the buttons from the top beside
+            // it, so neither needs a trip up a long queue. X comes first: Right lands on it.
+            var here by remember { mutableStateOf(false) }
+            val own = remember { FocusRequester() }
+            Row(Modifier.fillMaxWidth().onFocusChanged { here = it.hasFocus; if (it.hasFocus) place.row = own }, verticalAlignment = Alignment.CenterVertically) {
+                TrackRow(
+                    track,
+                    onClick = { player.skipTo(index) },
+                    onLongClick = {
+                        if (index != player.index) {
+                            menu.show(track.title, buildList {
+                                add(MenuItem("Play now", Icons.Play) { player.skipTo(index) })
+                                if (index > player.index) {
+                                    if (index > player.index + 1) add(MenuItem("Play next", Icons.PlayNext) {
+                                        player.move(index, player.index + 1)
+                                        focusId = id
+                                    })
+                                    if (queue.size - player.index > 2) add(MenuItem("Move", Icons.Sort) {
+                                        pressed = false
+                                        moving = id
+                                    })
+                                }
+                                add(MenuItem("Remove from queue", Icons.Close) {
+                                    focusId = ids.getOrNull(index + 1) ?: ids.getOrNull(index - 1)
+                                    player.removeAt(index)
                                 })
-                                if (queue.size - player.index > 2) add(MenuItem("Move", Icons.Sort) {
-                                    pressed = false
-                                    moving = id
-                                })
-                            }
-                            add(MenuItem("Remove from queue", Icons.Close) {
-                                focusId = ids.getOrNull(index + 1) ?: ids.getOrNull(index - 1)
-                                player.removeAt(index)
                             })
-                        })
-                    }
-                },
-                modifier = Modifier
-                    .focusProperties { left = playFocus }
-                    .then(if (id != null && id == focusId) Modifier.focusRequester(rowFocus) else Modifier)
-                    .onPreviewKeyEvent { event ->
-                        if (!held) return@onPreviewKeyEvent false
-                        val down = event.type == KeyEventType.KeyDown
-                        when (event.key) {
-                            Key.DirectionUp -> { if (down) player.move(index, index - 1); true }
-                            Key.DirectionDown -> { if (down) player.move(index, index + 1); true }
-                            Key.DirectionLeft, Key.DirectionRight -> true
-                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                                if (down) pressed = true else if (pressed) moving = null
-                                true
-                            }
-                            else -> false
                         }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusProperties { left = playFocus }
+                        .focusRequester(own)
+                        .then(if (id != null && id == focusId) Modifier.focusRequester(rowFocus) else Modifier)
+                        .onPreviewKeyEvent { event ->
+                            if (!held) return@onPreviewKeyEvent false
+                            val down = event.type == KeyEventType.KeyDown
+                            when (event.key) {
+                                Key.DirectionUp -> { if (down) player.move(index, index - 1); true }
+                                Key.DirectionDown -> { if (down) player.move(index, index + 1); true }
+                                Key.DirectionLeft, Key.DirectionRight -> true
+                                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                                    if (down) pressed = true else if (pressed) moving = null
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
+                        .then(if (index < player.index) Modifier.alpha(0.5f) else Modifier),
+                    focusKey = "np:q:${id ?: index}",
+                    status = if (held) "▲ ▼ to move, OK to drop" else if (index == player.index) "Playing" else null,
+                )
+                // A song being moved needs the width for its hint.
+                if (!held) SideButtons(start = 8.dp) {
+                    if (here) {
+                        ActionButton(null, Icons.Close, onClose, compact = true)
+                        if (onClear != null) ActionButton(null, Icons.Delete, onClear, compact = true)
                     }
-                    .then(if (index < player.index) Modifier.alpha(0.5f) else Modifier),
-                focusKey = "np:q:${id ?: index}",
-                status = if (held) "▲ ▼ to move, OK to drop" else if (index == player.index) "Playing" else null,
-            )
+                }
+            }
         }
     }
 }
@@ -971,9 +1055,16 @@ private fun PanelFrame(
     modifier: Modifier = Modifier,
     showClose: Boolean = true,
     enterAtClose: Boolean = false,
+    /** Hides the header's buttons while focus is in the content. */
+    hideWhileBrowsing: Boolean = false,
     /** Empties the queue after the playing song; asks first. */
     onClear: (() -> Unit)? = null,
-    content: @Composable (closeFocus: FocusRequester) -> Unit,
+    /** Takes Down from the header, when set, in place of going to the nearest item. */
+    onDown: (() -> Unit)? = null,
+    /** Where Right from the player comes back to; without it, that is whatever is nearest. */
+    place: QueuePlace? = null,
+    /** Given the X at the top, and what asks to clear the queue when there is something to clear. */
+    content: @Composable (closeFocus: FocusRequester, clear: (() -> Unit)?) -> Unit,
 ) {
     val closeFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -988,30 +1079,61 @@ private fun PanelFrame(
     var clearing by remember { mutableStateOf(false) }
     LaunchedEffect(clearing) {
         if (!clearing) return@LaunchedEffect
-        runCatching { closeFocus.requestFocus() }
+        // The X may have been hidden until now, so it can take a frame or two.
+        for (attempt in 1..10) {
+            withFrameNanos {}
+            if (runCatching { closeFocus.requestFocus() }.getOrDefault(false)) break
+        }
         onClear?.invoke()
         clearing = false
+    }
+    var browsing by remember { mutableStateOf(false) }
+    val showButtons = showClose && (!hideWhileBrowsing || !browsing || clearing)
+    val askToClear = {
+        menu.show(if (upcoming == 1) "Clear the song up next?" else "Clear the $upcoming songs up next?", listOf(
+            MenuItem("Clear", Icons.Close) { clearing = true },
+            MenuItem("Cancel", null) {},
+        ))
     }
     Column(
         modifier
             .focusProperties { onEnter = {
-                if (enterAtClose && requestedFocusDirection == FocusDirection.Right && closeFocus.requestFocus()) cancelFocusChange()
+                if (requestedFocusDirection == FocusDirection.Right) {
+                    val row = place?.row
+                    if (enterAtClose || place != null && row == null) {
+                        if (closeFocus.requestFocus()) cancelFocusChange()
+                    } else if (row != null) {
+                        // That song may have left the queue meanwhile; then the playing one will do.
+                        if (!runCatching { row.requestFocus() }.getOrDefault(false)) onDown?.invoke()
+                        cancelFocusChange()
+                    }
+                }
             } }
             .focusGroup(),
     ) {
-        Row(Modifier.fillMaxWidth().padding(start = 14.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier
+                .onPreviewKeyEvent { event ->
+                    if (onDown == null || event.type != KeyEventType.KeyDown || event.key != Key.DirectionDown) return@onPreviewKeyEvent false
+                    onDown()
+                    true
+                }
+                .onFocusChanged { if (it.hasFocus) place?.row = null }
+                .fillMaxWidth()
+                .padding(start = 14.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             if (canClear) {
                 ActionButton(
                     "Clear",
                     null,
-                    {
-                        menu.show(if (upcoming == 1) "Clear the song up next?" else "Clear the $upcoming songs up next?", listOf(
-                            MenuItem("Clear", Icons.Close) { clearing = true },
-                            MenuItem("Cancel", null) {},
-                        ))
-                    },
-                    Modifier.padding(end = 10.dp).focusRequester(clearFocus).focusProperties { left = playFocus },
+                    askToClear,
+                    Modifier
+                        .padding(end = 10.dp)
+                        .focusRequester(clearFocus)
+                        .focusProperties { left = playFocus; canFocus = showButtons }
+                        .alpha(if (showButtons) 1f else 0f),
                     compact = true,
                 )
             }
@@ -1022,12 +1144,12 @@ private fun PanelFrame(
                 onClose,
                 Modifier
                     .focusRequester(closeFocus)
-                    .focusProperties { left = if (canClear) clearFocus else playFocus; canFocus = showClose }
-                    .alpha(if (showClose) 1f else 0f),
+                    .focusProperties { left = if (canClear) clearFocus else playFocus; canFocus = showButtons }
+                    .alpha(if (showButtons) 1f else 0f),
                 compact = true,
             )
         }
-        Box(Modifier.weight(1f)) { content(closeFocus) }
+        Box(Modifier.weight(1f).onFocusChanged { browsing = it.hasFocus }) { content(closeFocus, if (canClear) askToClear else null) }
     }
 }
 

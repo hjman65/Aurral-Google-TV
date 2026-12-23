@@ -106,6 +106,64 @@ class ApiClientTest {
         assertEquals("/api/health/bootstrap", server.takeRequest().url.encodedPath)
     }
 
+    @Test fun `activity reads what can be cancelled, and cancels by job, album or all`() = runTest {
+        server.enqueue(
+            MockResponse(
+                body = """{"view":"queue","total":2,"cancelable":1,"paused":false,"items":[
+                {"id":"h1","kind":"track_download","title":"Song","status":"pending","jobId":"j 1","canControl":true,"inQueue":true},
+                {"id":"g1","kind":"album_download","title":"Album","status":"processing","jobId":null,"libraryAlbumId":"42","inQueue":true}]}""",
+            ),
+        )
+        val api = AurralApi(http, base())
+        val page = api.activity()
+        assertEquals(1, page.cancelable)
+        assertEquals("j 1", page.items[0].jobId)
+        assertTrue(page.items[0].canControl)
+        assertEquals("42", page.items[1].libraryAlbumId)
+
+        repeat(3) { server.enqueue(MockResponse(body = """{"cancelled":1}""")) }
+        server.takeRequest()
+        api.cancelJob("j 1")
+        api.cancelAlbum("42")
+        api.cancelAllDownloads()
+        listOf("/playlists/jobs/j%201/cancel", "/library/albums/42/cancel", "/playlists/jobs/cancel").forEach { path ->
+            val request = server.takeRequest()
+            assertEquals("POST", request.method)
+            assertTrue(request.url.encodedPath, request.url.encodedPath.endsWith(path))
+        }
+    }
+
+    @Test fun `playlist changes go to the playlist routes`() = runTest {
+        val api = AurralApi(http, base())
+        server.enqueue(MockResponse(body = """{"success":true,"playlistId":"p 1","queued":true}"""))
+        val track = Track("lib:7", "Song", "Artist", libraryTrackId = "7", libraryAlbumId = "3")
+        assertEquals("p 1", api.createPlaylist(" Mine ", listOf(track)))
+        val created = server.takeRequest()
+        assertEquals("/api/playlists/static-playlists", created.url.encodedPath)
+        assertEquals(
+            """{"name":"Mine","tracks":[{"trackName":"Song","artistName":"Artist","libraryTrackId":"7","libraryAlbumId":"3"}]}""",
+            created.body!!.utf8(),
+        )
+        repeat(6) { server.enqueue(MockResponse(body = "{}")) }
+        api.addToPlaylist("p 1", listOf(track))
+        api.removeFromPlaylist("p 1", "j")
+        api.reorderPlaylist("p 1", listOf("b", "a"))
+        api.renamePlaylist("p 1", "New")
+        api.deletePlaylist("p 1")
+        api.retryJob("j")
+        val root = "/api/playlists/static-playlists/p%201"
+        listOf("POST $root/tracks", "DELETE $root/tracks/j", "PUT $root/track-order", "PUT $root", "DELETE $root", "POST /api/playlists/jobs/j/retry")
+            .forEach { expected -> server.takeRequest().let { assertEquals(expected, "${it.method} ${it.url.encodedPath}") } }
+    }
+
+    @Test fun `only the owner or an admin manages a playlist`() {
+        val playlist = StaticPlaylist("p", ownerUserId = 1, importSource = ImportSource("spotify", syncEnabled = true))
+        assertTrue(playlist.isSynced)
+        assertTrue(playlist.isManagedBy(User(id = 1)))
+        assertTrue(playlist.isManagedBy(User(id = 2, role = "admin")))
+        assertEquals(false, playlist.isManagedBy(User(id = 2)))
+    }
+
     @Test fun `library reads send the contract's required parameters`() = runTest {
         server.enqueue(MockResponse(body = """{"kind":"albums","page":1,"total":0,"hasMore":false}"""))
         AurralApi(http, base()).library("albums", sort = "newest", direction = "asc", favorite = true, pageSize = 500)

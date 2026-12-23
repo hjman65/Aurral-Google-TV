@@ -1,5 +1,8 @@
 package com.aurral.tv.ui.screens
 
+import androidx.compose.ui.text.style.TextAlign
+import com.aurral.tv.ui.components.TitleTop
+import com.aurral.tv.ui.components.ScreenTitle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -97,10 +100,33 @@ fun SettingsScreen() {
             SettingRow(
                 "Playback",
                 value = settings.streamFormat?.let { "${it.uppercase()} · ${settings.streamKbps} kbps" } ?: "Original quality",
-                body = "Quality, loudness levelling, autoplay",
+                body = "Crossfade, quality, loudness levelling, autoplay",
                 icon = Icons.Play,
                 onClick = { nav.push(Route.SettingsPage(PAGE_PLAYBACK)) },
                 focusKey = "settings:playback",
+                opensPage = true,
+            )
+        }
+        item("appearance") {
+            val look by app.store.appearance.collectAsState()
+            SettingRow(
+                "Appearance",
+                value = "${if (look.light) "Light" else "Dark"} · ${primaryColorName(look.accent, look.light)}",
+                body = "Dark or light mode, the primary color and backgrounds",
+                icon = Icons.Palette,
+                onClick = { nav.push(Route.SettingsPage(PAGE_APPEARANCE)) },
+                focusKey = "settings:appearance",
+                opensPage = true,
+            )
+        }
+        item("idle") {
+            SettingRow(
+                "Idle screen",
+                value = idleSummary(settings.idleAfterSeconds),
+                body = "When Now Playing dims, how much, and how far the cover drifts",
+                icon = Icons.Moon,
+                onClick = { nav.push(Route.SettingsPage(PAGE_IDLE)) },
+                focusKey = "settings:idle",
                 opensPage = true,
             )
         }
@@ -238,6 +264,8 @@ private fun UpdateRow() {
 internal const val PAGE_ACCOUNT = "account"
 internal const val PAGE_LISTENING = "listening"
 internal const val PAGE_PLAYBACK = "playback"
+internal const val PAGE_APPEARANCE = "appearance"
+internal const val PAGE_IDLE = "idle"
 internal const val PAGE_HOME = "home"
 internal const val PAGE_SERVER = "server"
 internal const val PAGE_LICENCES = "licences"
@@ -257,7 +285,7 @@ internal val HOME_SECTIONS = linkedMapOf(
 internal fun SettingsList(content: LazyListScope.() -> Unit) {
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 28.dp, bottom = 64.dp),
+        contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = TitleTop, bottom = 64.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         content = content,
     )
@@ -265,9 +293,9 @@ internal fun SettingsList(content: LazyListScope.() -> Unit) {
 
 @Composable
 internal fun PageTitle(text: String, subtitle: String? = null) {
-    Column(Modifier.padding(bottom = 6.dp)) {
-        Text(text, style = MaterialTheme.typography.headlineMedium)
-        if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = AurralColors.Subtle)
+    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        ScreenTitle(text)
+        if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = AurralColors.Subtle, textAlign = TextAlign.Center)
     }
 }
 
@@ -359,6 +387,7 @@ internal fun <T> SettingChoice(
     selected: T,
     focusKey: String,
     enabled: Boolean = true,
+    primary: Boolean = false,
     onSelect: (T) -> Unit,
 ) {
     val menu = LocalMenu.current
@@ -371,5 +400,6 @@ internal fun <T> SettingChoice(
         value = choices.firstOrNull { it.first == selected }?.second,
         body = body,
         enabled = enabled,
+        primary = primary,
     )
 }

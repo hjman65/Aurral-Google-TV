@@ -2,6 +2,9 @@ package com.aurral.tv.ui.screens
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -16,7 +19,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -30,6 +35,7 @@ import com.aurral.tv.core.LibrarySearchAlbum
 import com.aurral.tv.core.LibrarySearchArtist
 import com.aurral.tv.core.LibrarySearchPlaylist
 import com.aurral.tv.core.Track
+import com.aurral.tv.core.VoiceRequest
 import com.aurral.tv.core.releaseGroupCoverPath
 import com.aurral.tv.core.toTrack
 import com.aurral.tv.data.friendly
@@ -39,6 +45,7 @@ import com.aurral.tv.ui.LocalApi
 import com.aurral.tv.ui.LocalApp
 import com.aurral.tv.ui.LocalNavigator
 import com.aurral.tv.ui.LocalSession
+import com.aurral.tv.ui.components.ActionButton
 import com.aurral.tv.ui.components.EmptyView
 import com.aurral.tv.ui.components.Loading
 import com.aurral.tv.ui.components.MediaCard
@@ -47,6 +54,7 @@ import com.aurral.tv.ui.components.SectionTitle
 import com.aurral.tv.ui.components.Shelf
 import com.aurral.tv.ui.components.TextInput
 import com.aurral.tv.ui.components.TrackRow
+import com.aurral.tv.ui.components.rememberVoiceInput
 import com.aurral.tv.ui.nav.Route
 import com.aurral.tv.ui.rememberActions
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +62,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -114,6 +123,7 @@ fun SearchScreen() {
     var results by remember { mutableStateOf(app.cache.get<Results>(cacheKey(text.value.trim()))?.first) }
     var searching by remember { mutableStateOf(false) }
     val field = remember { FocusRequester() }
+    val mic = remember { FocusRequester() }
 
     // The Library is searched on every character. The wider catalog, which asks
     // a service on the internet, waits for a moment's pause.
@@ -166,7 +176,21 @@ fun SearchScreen() {
             searching = false
         }
     }
-    LaunchedEffect(Unit) { if (text.value.isEmpty()) runCatching { field.requestFocus() } }
+    // "Play …" plays it; anything else is searched for.
+    val speak = rememberVoiceInput("Say a song, album or artist, or “play” and its name") { said ->
+        val request = VoiceRequest.parse(said)
+        if (request != null) app.voiceRequest.value = request else text.value = said
+    }
+    LaunchedEffect(Unit) {
+        if (text.value.isEmpty()) runCatching { (if (speak != null) mic else field).requestFocus() }
+    }
+    // A spoken request that matched nothing is searched for instead.
+    LaunchedEffect(Unit) {
+        app.searchFor.filterNotNull().collect {
+            text.value = it
+            app.searchFor.value = null
+        }
+    }
 
     val r = results
     // Nothing to show so far, but the search isn't over.
@@ -181,15 +205,21 @@ fun SearchScreen() {
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 28.dp, bottom = 48.dp)) {
         item("field") {
-            TextInput(
-                value = text.value,
-                onValueChange = { text.value = it },
-                placeholder = "Songs, albums, artists, playlists",
-                imeAction = ImeAction.Search,
-                focusRequester = field,
-                leading = Icons.Search,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenPadding),
-            )
+            Row(Modifier.fillMaxWidth().padding(horizontal = ScreenPadding), verticalAlignment = Alignment.CenterVertically) {
+                if (speak != null) {
+                    ActionButton(null, Icons.Mic, speak, Modifier.focusRequester(mic), emphasized = true, focusKey = "search:mic")
+                    Spacer(Modifier.width(16.dp))
+                }
+                TextInput(
+                    value = text.value,
+                    onValueChange = { text.value = it },
+                    placeholder = "Songs, albums, artists, playlists",
+                    imeAction = ImeAction.Search,
+                    focusRequester = field,
+                    leading = Icons.Search,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
         when {
             waiting && searching -> item("loading") { Loading(Modifier.padding(32.dp), "Searching…") }

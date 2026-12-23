@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
  * it is and carries on from there once the server is back.
  */
 @OptIn(UnstableApi::class)
-class WaitForServer(private val app: AurralTvApp, private val player: Player) : Player.Listener {
+class WaitForServer(private val app: AurralTvApp, private var player: Player) : Player.Listener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var waiting: Job? = null
 
@@ -38,6 +38,13 @@ class WaitForServer(private val app: AurralTvApp, private val player: Player) : 
         player.removeListener(this)
         end()
         scope.cancel()
+    }
+
+    fun moveTo(next: Player) {
+        player.removeListener(this)
+        end()
+        player = next
+        next.addListener(this)
     }
 
     /**

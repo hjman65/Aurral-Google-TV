@@ -1,5 +1,8 @@
 package com.aurral.tv.ui.screens
 
+import com.aurral.tv.ui.components.TitleTop
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.text.style.TextOverflow
 import com.aurral.tv.core.toTracks
 import androidx.compose.runtime.getValue
 import kotlinx.coroutines.delay
@@ -105,19 +108,28 @@ fun HomeScreen() {
     LazyColumn(
         state = rememberLazyListState(),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 36.dp, bottom = 48.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        // Tight enough that the first row of albums shows its titles and artists without scrolling.
+        contentPadding = PaddingValues(top = TitleTop, bottom = 48.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item("greeting") {
-            Column(Modifier.padding(horizontal = ScreenPadding)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = ScreenPadding),
+                horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+            ) {
                 Text(
                     session.user?.username?.let { "$greeting, $it" } ?: greeting,
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.headlineSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
                 )
                 Text(
                     session.serverUrl.removePrefix("http://").removePrefix("https://"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = AurralColors.Subtle,
+                    maxLines = 1,
+                    modifier = Modifier.alignByBaseline(),
                 )
             }
         }
@@ -128,7 +140,8 @@ fun HomeScreen() {
                     "Can't reach your server, so this may be out of date. Trying again…",
                     style = MaterialTheme.typography.titleSmall,
                     color = AurralColors.Warning,
-                    modifier = Modifier.padding(horizontal = ScreenPadding),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenPadding),
                 )
             }
         }
@@ -239,7 +252,8 @@ fun HomeScreen() {
                     "Your Library is empty. Add music in Aurral, or search for an artist to request their albums.",
                     style = MaterialTheme.typography.titleMedium,
                     color = AurralColors.Subtle,
-                    modifier = Modifier.padding(horizontal = ScreenPadding),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenPadding),
                 )
             }
         }
@@ -328,11 +342,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.playlistShelf(
 
 /** Radio from the Library songs played last, as Autoplay seeds it; before any play, a shuffle. */
 fun startYourRadio(actions: com.aurral.tv.ui.Actions) {
-    actions.playLoaded("Couldn't start Your Radio.") { api ->
-        val recent = api.library("tracks", pageSize = 5, sort = "played", direction = "asc", availableOnly = true).tracks
-        if (recent.isEmpty()) shuffledLibrary(api)
-        else api.radio(trackIds = recent.map { it.id }, limit = 50).map { it.toTrack() }
-    }
+    actions.playLoaded("Couldn't start Your Radio.") { api -> yourRadio(api) }
+}
+
+internal suspend fun yourRadio(api: com.aurral.tv.core.AurralApi): List<com.aurral.tv.core.Track> {
+    val recent = api.library("tracks", pageSize = 5, sort = "played", direction = "asc", availableOnly = true).tracks
+    return if (recent.isEmpty()) shuffledLibrary(api)
+    else api.radio(trackIds = recent.map { it.id }, limit = 50).map { it.toTrack() }
 }
 
 /** Shuffles the Library, or only its favorites or songs with a [status]. */

@@ -6,6 +6,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.aurral.tv.AurralTvApp
 import com.aurral.tv.core.AurralApi
+import com.aurral.tv.core.HeldPlay
 import com.aurral.tv.core.PlayTracker
 import com.aurral.tv.core.Session
 import com.aurral.tv.core.Track
@@ -24,20 +25,18 @@ import kotlinx.coroutines.launch
  * It also keeps the music going with radio from the Library when the queue
  * runs out, if Autoplay is on.
  */
-class PlaybackReporter(private val app: AurralTvApp, private val player: ExoPlayer) : Player.Listener {
+class PlaybackReporter(private val app: AurralTvApp, private var player: ExoPlayer) : Player.Listener {
     private var tracker = PlayTracker()
     private var seeked = false
     private var ticker: Job? = null
     private var ticks = 0
+    private var seconds = 0
     private var extending = false
-    private var flushing = false
-    private val pending = ArrayDeque<Play>()
 
     /** Whose queue this is. The player hears of a switch after the app has made it, so the app's user may already be the next one. */
     private var owner: Owner? = null
 
     private data class Owner(val session: Session, val api: AurralApi)
-    private class Play(val track: Track, val at: Long, val owner: Owner)
 
     private val api: AurralApi? get() = owner?.let(::apiOf)
 
@@ -66,7 +65,18 @@ class PlaybackReporter(private val app: AurralTvApp, private val player: ExoPlay
         saveQueue()
     }
 
+    /** Follows [next] from now on, which has gone on to the next song. */
+    fun moveTo(next: ExoPlayer) {
+        player.removeListener(this)
+        player = next
+        seeked = false
+        next.addListener(this)
+        onMediaItemTransition(next.currentMediaItem, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+    }
+
     private fun tick() {
+        // Any the server couldn't take earlier, also while paused.
+        if (++seconds % 30 == 0) app.sendPlays()
         if (!player.isPlaying) return
         val track = MediaItems.track(player.currentMediaItem) ?: return
         val durationMs = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
@@ -80,28 +90,8 @@ class PlaybackReporter(private val app: AurralTvApp, private val player: ExoPlay
     }
 
     private fun recordPlay(track: Track, playedAt: Long) {
-        pending.addLast(Play(track, playedAt, owner ?: return))
-        while (pending.size > 100) pending.removeFirst()
-        flush()
-    }
-
-    /** Sends held plays oldest first; a user's play that can't be sent waits, with their later ones, for the next. */
-    private fun flush() {
-        if (flushing) return
-        flushing = true
-        app.scope.launch {
-            try {
-                for (owner in pending.map { it.owner }.distinct()) {
-                    while (true) {
-                        val play = pending.firstOrNull { it.owner == owner } ?: break
-                        if (runCatching { apiOf(owner).recordPlay(play.track, play.at, SOURCE) }.isFailure) break
-                        pending.remove(play)
-                    }
-                }
-            } finally {
-                flushing = false
-            }
-        }
+        val session = owner?.session ?: return
+        app.recordPlay(HeldPlay(track, playedAt, session.serverUrl, session.user?.id))
     }
 
     private fun send(block: suspend (AurralApi) -> Unit) {
@@ -177,10 +167,5 @@ class PlaybackReporter(private val app: AurralTvApp, private val player: ExoPlay
                 extending = false
             }
         }
-    }
-
-    private companion object {
-        /** What Aurral stores as the play's source. */
-        const val SOURCE = "google-tv"
     }
 }

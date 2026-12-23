@@ -2,6 +2,9 @@
 
 package com.aurral.tv.ui.components
 
+import androidx.compose.runtime.compositionLocalOf
+import androidx.tv.material3.TabDefaults
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.setValue
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -57,6 +60,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
@@ -79,7 +83,7 @@ val ScreenPadding = 48.dp
 /** The side menu's strip when it is closed; screens start this far in. */
 val RailWidth = 80.dp
 
-private val ArtworkBackground = Brush.linearGradient(listOf(AurralColors.SurfaceHigh, AurralColors.Surface))
+private val ArtworkBackground get() = Brush.linearGradient(listOf(AurralColors.SurfaceHigh, AurralColors.Surface))
 
 /** Artwork that falls back to an icon on a dark gradient while it loads or when there is none. */
 @Composable
@@ -293,12 +297,14 @@ fun ActionButton(
     focusKey: String? = null,
     primary: Boolean = false,
     tint: Color? = null,
-    compact: Boolean = false,
+    compact: Boolean = LocalCompactButtons.current,
+    // Smaller still, for options that should stay in the background.
+    small: Boolean = false,
     // A fixed width, so a label that changes (Play, Pause) doesn't move what is beside it.
     width: Dp? = null,
 ) {
     val shape = RoundedCornerShape(50)
-    val height = if (compact) 36.dp else 48.dp
+    val height = if (small) 28.dp else if (compact) 36.dp else 48.dp
     var focused by remember { mutableStateOf(false) }
     // A brief nudge forward on press, so a click is felt even when nothing else moves.
     val pulse = remember { Animatable(1f) }
@@ -322,7 +328,7 @@ fun ActionButton(
             containerColor = if (emphasized) AurralColors.Brand.copy(alpha = 0.22f) else AurralColors.SurfaceHigh,
             contentColor = if (emphasized) AurralColors.BrandStrong else AurralColors.Text,
             focusedContainerColor = AurralColors.Brand,
-            focusedContentColor = Color.Black,
+            focusedContentColor = AurralColors.OnBrand,
             disabledContainerColor = AurralColors.Surface,
             disabledContentColor = AurralColors.Tertiary,
         ),
@@ -331,25 +337,25 @@ fun ActionButton(
         Row(
             Modifier
                 .then(if (width != null) Modifier.fillMaxWidth() else Modifier)
-                .padding(horizontal = if (label == null) 12.dp else if (compact) 16.dp else 22.dp)
+                .padding(horizontal = if (label == null || small) 12.dp else if (compact) 16.dp else 22.dp)
                 .height(height)
                 .graphicsLayer { scaleX = pulse.value; scaleY = pulse.value },
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(if (small) 6.dp else if (compact) 8.dp else 10.dp, Alignment.CenterHorizontally),
         ) {
             if (icon != null) {
                 Icon(
                     icon,
                     contentDescription = label,
-                    modifier = Modifier.size(if (compact) 18.dp else 24.dp),
-                    // A lit icon would vanish on the lime of a focused button.
+                    modifier = Modifier.size(if (small) 14.dp else if (compact) 18.dp else 24.dp),
+                    // A lit icon would vanish on a focused button of the same color.
                     tint = tint?.takeUnless { focused } ?: androidx.tv.material3.LocalContentColor.current,
                 )
             }
             if (label != null) {
                 Text(
                     label,
-                    style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                    style = if (small) MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp) else if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                 )
             }
@@ -452,3 +458,26 @@ fun TrackRow(
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     Text(text, style = MaterialTheme.typography.titleLarge, modifier = modifier.padding(top = 18.dp, bottom = 6.dp))
 }
+
+/** Space above a screen's title: little, to leave the room to what's below. */
+val TitleTop = 18.dp
+
+/** A screen's name, centred at the top. */
+@Composable
+fun ScreenTitle(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        style = MaterialTheme.typography.headlineSmall,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.fillMaxWidth().padding(horizontal = ScreenPadding).padding(bottom = 2.dp),
+    )
+}
+
+/** Tab text that stays readable on the tab showing while focus is elsewhere: the default is black on dark. */
+@Composable
+fun tabColors() = TabDefaults.pillIndicatorTabColors(selectedContentColor = AurralColors.Text)
+
+/** Whether the buttons here are the smaller kind unless they say otherwise, as where many share a line. */
+val LocalCompactButtons = compositionLocalOf { false }

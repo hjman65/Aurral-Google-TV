@@ -2,111 +2,295 @@ package com.aurral.tv.ui
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.graphics.vector.PathNode
+import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 
 /**
- * The few Material icons the app draws, as path data on a 24-unit grid, so the
- * app doesn't carry the whole icon library.
+ * The app's icons, from Lucide (https://lucide.dev, ISC licence, in
+ * THIRD_PARTY_NOTICES.md), as path data on a 24-unit grid. They are drawn in
+ * thin lines to sit well beside Aurral's own. Don't copy Aurral's icons in:
+ * they are Untitled UI's, whose licence forbids passing them on.
  */
 object Icons {
-    private fun icon(name: String, vararg paths: String): ImageVector =
+    /** As thin as Aurral draws its icons. */
+    private const val LINE = 1.5f
+
+    private fun icon(name: String, vararg paths: String, filled: Boolean = false): ImageVector =
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
-            paths.forEach { addPath(absoluteMovesAfterClose(addPathNodes(it)), fill = SolidColor(Color.White)) }
+            paths.forEach {
+                addPath(
+                    absoluteMovesAfterClose(addPathNodes(it)),
+                    fill = if (filled) SolidColor(Color.White) else null,
+                    stroke = SolidColor(Color.White),
+                    strokeLineWidth = LINE,
+                    strokeLineCap = StrokeCap.Round,
+                    strokeLineJoin = StrokeJoin.Round,
+                )
+            }
         }.build()
 
-    val Home = icon("home", "M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z")
+    val Home = icon(
+        "house",
+        "M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8",
+        "M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+    )
     val Search = icon(
         "search",
-        "M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z",
+        "m21 21-4.34-4.34",
+        "M3 11a8 8 0 1 0 16 0a8 8 0 1 0 -16 0z",
     )
     val Library = icon(
-        "library",
-        "M20 2H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-2 5h-3v5.5c0 1.38-1.12 2.5-2.5 2.5S10 13.88 10 12.5s1.12-2.5 2.5-2.5c.57 0 1.08.19 1.5.51V5h4v2zM4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6z",
+        "book",
+        "M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20",
     )
     val Playlists = icon(
-        "playlists",
-        "M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z",
+        "list-music",
+        "M16 5H3",
+        "M11 12H3",
+        "M11 19H3",
+        "M21 16V5",
+        "M15 16a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z",
     )
     val Discover = icon(
-        "discover",
-        "M12 10.9c-.61 0-1.1.49-1.1 1.1s.49 1.1 1.1 1.1c.61 0 1.1-.49 1.1-1.1s-.49-1.1-1.1-1.1zM12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm2.19 12.19L6 18l3.81-8.19L18 6l-3.81 8.19z",
+        "sparkles",
+        "M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z",
+        "M20 2v4",
+        "M22 4h-4",
+        "M2 20a2 2 0 1 0 4 0a2 2 0 1 0 -4 0z",
     )
-    val Activity = icon("activity", "M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z")
+    val Activity = icon(
+        "activity",
+        "M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2",
+    )
     val Settings = icon(
         "settings",
-        "M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z",
+        "M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915",
+        "M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z",
     )
-    val Play = icon("play", "M8 5v14l11-7z")
-    val Pause = icon("pause", "M6 19h4V5H6v14zm8-14v14h4V5h-4z")
-    val Next = icon("next", "M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z")
-    val Previous = icon("previous", "M6 6h2v12H6zm3.5 6l8.5 6V6z")
+    val Play = icon(
+        "play",
+        "M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z",
+        filled = true,
+    )
+    val Pause = icon(
+        "pause",
+        "M15 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1 -1 1h-3a1 1 0 0 1 -1 -1v-16a1 1 0 0 1 1 -1z",
+        "M6 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1 -1 1h-3a1 1 0 0 1 -1 -1v-16a1 1 0 0 1 1 -1z",
+        filled = true,
+    )
+    val Next = icon(
+        "skip-forward",
+        "M21 4v16",
+        "M6.029 4.285A2 2 0 0 0 3 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z",
+        filled = true,
+    )
+    val Previous = icon(
+        "skip-back",
+        "M17.971 4.285A2 2 0 0 1 21 6v12a2 2 0 0 1-3.029 1.715l-9.997-5.998a2 2 0 0 1-.003-3.432z",
+        "M3 20V4",
+        filled = true,
+    )
     val Shuffle = icon(
         "shuffle",
-        "M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z",
+        "m18 14 4 4-4 4",
+        "m18 2 4 4-4 4",
+        "M2 18h1.973a4 4 0 0 0 3.3-1.7l5.454-8.6a4 4 0 0 1 3.3-1.7H22",
+        "M2 6h1.972a4 4 0 0 1 3.6 2.2",
+        "M22 18h-6.041a4 4 0 0 1-3.3-1.8l-.359-.45",
     )
-    val Repeat = icon("repeat", "M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z")
+    val Repeat = icon(
+        "repeat",
+        "m17 2 4 4-4 4",
+        "M3 11v-1a4 4 0 0 1 4-4h14",
+        "m7 22-4-4 4-4",
+        "M21 13v1a4 4 0 0 1-4 4H3",
+    )
     val RepeatOne = icon(
-        "repeatOne",
-        "M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4zm-4-2V9h-1l-2 1v1h1.5v4H13z",
+        "repeat-1",
+        "m17 2 4 4-4 4",
+        "M3 11v-1a4 4 0 0 1 4-4h14",
+        "m7 22-4-4 4-4",
+        "M21 13v1a4 4 0 0 1-4 4H3",
+        "M11 10h1v4",
     )
     val Favorite = icon(
-        "favorite",
-        "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z",
+        "heart",
+        "M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5",
+        filled = true,
     )
     val FavoriteBorder = icon(
-        "favoriteBorder",
-        "M16.5 3c-1.74 0-3.41.81-4.5 2.09C10.91 3.81 9.24 3 7.5 3 4.42 3 2 5.42 2 8.5c0 3.78 3.4 6.86 8.55 11.54L12 21.35l1.45-1.32C18.6 15.36 22 12.28 22 8.5 22 5.42 19.58 3 16.5 3zm-4.4 15.55l-.1.1-.1-.1C7.14 14.24 4 11.39 4 8.5 4 6.5 5.5 5 7.5 5c1.54 0 3.04.99 3.57 2.36h1.87C13.46 5.99 14.96 5 16.5 5c2 0 3.5 1.5 3.5 3.5 0 2.89-3.14 5.74-7.9 10.05z",
+        "heart",
+        "M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5",
     )
     val Radio = icon(
         "radio",
-        "M3.24 6.15C2.51 6.43 2 7.17 2 8v12c0 1.1.89 2 2 2h16c1.11 0 2-.9 2-2V8c0-1.11-.89-2-2-2H8.3l8.26-3.34L15.88 1 3.24 6.15zM7 20c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm13-8h-2v-2h-2v2H4V8h16v4z",
+        "M16.247 7.761a6 6 0 0 1 0 8.478",
+        "M19.075 4.933a10 10 0 0 1 0 14.134",
+        "M4.925 19.067a10 10 0 0 1 0-14.134",
+        "M7.753 16.239a6 6 0 0 1 0-8.478",
+        "M10 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0z",
     )
     val Queue = icon(
-        "queue",
-        "M4 10h12v2H4zm0-4h12v2H4zm0 8h8v2H4zm10 0v6l5-3z",
+        "list-end",
+        "M16 5H3",
+        "M16 12H3",
+        "M9 19H3",
+        "m16 16-3 3 3 3",
+        "M21 5v12a2 2 0 0 1-2 2h-6",
     )
     val Lyrics = icon(
-        "lyrics",
-        "M20 2H4c-1.1 0-1.99.9-1.99 2L2 22l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM6 9h12v2H6V9zm8 5H6v-2h8v2zm4-6H6V6h12v2z",
+        "mic-vocal",
+        "m11 7.601-5.994 8.19a1 1 0 0 0 .1 1.298l.817.818a1 1 0 0 0 1.314.087L15.09 12",
+        "M16.5 21.174C15.5 20.5 14.372 20 13 20c-2.058 0-3.928 2.356-6 2s-2.775-3.369-1.5-4.5",
+        "M11 7a5 5 0 1 0 10 0a5 5 0 1 0 -10 0z",
     )
-    val Add = icon("add", "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z")
-    val Check = icon("check", "M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z")
-    val Download = icon("download", "M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z")
+    val Mic = icon(
+        "mic",
+        "M12 19v3",
+        "M19 10v2a7 7 0 0 1-14 0v-2",
+        "M12 2h0a3 3 0 0 1 3 3v7a3 3 0 0 1 -3 3h-0a3 3 0 0 1 -3 -3v-7a3 3 0 0 1 3 -3z",
+    )
+    val Palette = icon(
+        "palette",
+        "M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z",
+        "M13 6.5a.5 .5 0 1 0 1 0a.5 .5 0 1 0 -1 0z",
+        "M17 10.5a.5 .5 0 1 0 1 0a.5 .5 0 1 0 -1 0z",
+        "M6 12.5a.5 .5 0 1 0 1 0a.5 .5 0 1 0 -1 0z",
+        "M8 7.5a.5 .5 0 1 0 1 0a.5 .5 0 1 0 -1 0z",
+    )
+    val Moon = icon(
+        "moon",
+        "M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401",
+    )
+    val Edit = icon(
+        "pencil",
+        "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z",
+        "m15 5 4 4",
+    )
+    val Delete = icon(
+        "trash-2",
+        "M10 11v6",
+        "M14 11v6",
+        "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6",
+        "M3 6h18",
+        "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2",
+    )
+    val Move = icon(
+        "grip-horizontal",
+        "M11 9a1 1 0 1 0 2 0a1 1 0 1 0 -2 0z",
+        "M18 9a1 1 0 1 0 2 0a1 1 0 1 0 -2 0z",
+        "M4 9a1 1 0 1 0 2 0a1 1 0 1 0 -2 0z",
+        "M11 15a1 1 0 1 0 2 0a1 1 0 1 0 -2 0z",
+        "M18 15a1 1 0 1 0 2 0a1 1 0 1 0 -2 0z",
+        "M4 15a1 1 0 1 0 2 0a1 1 0 1 0 -2 0z",
+    )
+    val Up = icon(
+        "chevron-up",
+        "m18 15-6-6-6 6",
+    )
+    val Down = icon(
+        "chevron-down",
+        "m6 9 6 6 6-6",
+    )
+    val Add = icon(
+        "plus",
+        "M5 12h14",
+        "M12 5v14",
+    )
+    val Check = icon(
+        "check",
+        "M20 6 9 17l-5-5",
+    )
+    val Download = icon(
+        "download",
+        "M12 15V3",
+        "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4",
+        "m7 10 5 5 5-5",
+    )
     val Person = icon(
-        "person",
-        "M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z",
+        "user",
+        "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2",
+        "M8 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0z",
     )
     val Album = icon(
-        "album",
-        "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 14.5c-2.49 0-4.5-2.01-4.5-4.5S9.51 7.5 12 7.5s4.5 2.01 4.5 4.5-2.01 4.5-4.5 4.5zm0-5.5c-.55 0-1 .45-1 1s.45 1 1 1 1-.45 1-1-.45-1-1-1z",
+        "disc-3",
+        "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0z",
+        "M6 12c0-1.7.7-3.2 1.8-4.2",
+        "M10 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0z",
+        "M18 12c0 1.7-.7 3.2-1.8 4.2",
     )
     val Note = icon(
-        "note",
-        "M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z",
+        "music",
+        "M21 16V3a1 1 0 0 0-1.28-.96l-10 2.917a1 1 0 0 0-.72.96V19",
+        "M15 16a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z",
+        "M3 19a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z",
     )
     val Refresh = icon(
-        "refresh",
-        "M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z",
+        "refresh-cw",
+        "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8",
+        "M21 3v5h-5",
+        "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16",
+        "M8 16H3v5",
     )
-    val Sort = icon("sort", "M3 18h6v-2H3v2zM3 6v2h18V6H3zm0 7h12v-2H3v2z")
-    val Filter = icon("filter", "M10 18h4v-2h-4v2zM3 6v2h18V6H3zm3 7h12v-2H6v2z")
-    val Info = icon("info", "M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z")
-    val Equalizer = icon("equalizer", "M10 20h4V4h-4v16zm-6 0h4v-8H4v8zM16 9v11h4V9h-4z")
+    val Sort = icon(
+        "arrow-up-down",
+        "m21 16-4 4-4-4",
+        "M17 20V4",
+        "m3 8 4-4 4 4",
+        "M7 4v16",
+    )
+    val Filter = icon(
+        "list-filter",
+        "M2 5h20",
+        "M6 12h12",
+        "M9 19h6",
+    )
+    val Info = icon(
+        "info",
+        "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0z",
+        "M12 16v-4",
+        "M12 8h.01",
+    )
+    val Equalizer = icon(
+        "audio-lines",
+        "M2 10v3",
+        "M6 6v11",
+        "M10 3v18",
+        "M14 8v7",
+        "M18 5v13",
+        "M22 10v3",
+    )
     val PlayNext = icon(
-        "playNext",
-        "M3 10h11v2H3zm0-4h11v2H3zm0 8h7v2H3zm13-1v8l6-4z",
+        "list-start",
+        "M3 5h6",
+        "M3 12h13",
+        "M3 19h13",
+        "m16 8-3-3 3-3",
+        "M21 19V7a2 2 0 0 0-2-2h-6",
     )
-    val Phone = icon("phone", "M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z")
+    val Phone = icon(
+        "smartphone",
+        "M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2v-16a2 2 0 0 1 2 -2z",
+        "M12 18h.01",
+    )
     val Offline = icon(
-        "offline",
-        "M22.99 9C19.15 5.16 13.8 3.76 8.84 4.78l2.52 2.52c3.47-.17 6.99 1.05 9.63 3.7l2-2zm-4 4c-1.29-1.29-2.84-2.13-4.49-2.56l3.53 3.53.96-.97zM2 3.05L5.07 6.1C3.6 6.82 2.22 7.78 1 9l1.99 2c1.24-1.24 2.67-2.16 4.2-2.77l2.24 2.24C7.81 10.89 6.27 11.73 5 13v.01L6.99 15c1.36-1.36 3.14-2.04 4.92-2.06L18.98 20l1.27-1.26L3.29 1.79 2 3.05zM9 17l3 3 3-3c-1.65-1.66-4.34-1.66-6 0z",
+        "wifi-off",
+        "M12 20h.01",
+        "M8.5 16.429a5 5 0 0 1 7 0",
+        "M5 12.859a10 10 0 0 1 5.17-2.69",
+        "M19 12.859a10 10 0 0 0-2.007-1.523",
+        "M2 8.82a15 15 0 0 1 4.177-2.643",
+        "M22 8.82a15 15 0 0 0-11.288-3.764",
+        "m2 2 20 20",
     )
     val Close = icon(
-        "close",
-        "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z",
+        "x",
+        "M18 6 6 18",
+        "m6 6 12 12",
     )
 }
 

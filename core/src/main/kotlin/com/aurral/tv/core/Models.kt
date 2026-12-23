@@ -434,8 +434,24 @@ data class StaticPlaylist(
     val recordHistory: Boolean = true,
     val sourceFlowId: String? = null,
     val ownerUsername: String? = null,
+    val ownerUserId: Long? = null,
+    val importSource: ImportSource? = null,
     val artworkRevision: Long? = null,
-)
+) {
+    /** Kept the same as a playlist elsewhere, such as on Spotify, so its songs can't be changed. */
+    val isSynced: Boolean get() = importSource?.syncEnabled == true
+
+    /** Whether [user] may rename or delete it. Someone it is shared with may only change its songs. */
+    fun isManagedBy(user: User?): Boolean = user == null || user.isAdmin || user.id == ownerUserId
+}
+
+/** Where an imported playlist came from. */
+@Serializable
+data class ImportSource(val provider: String? = null, val syncEnabled: Boolean = false)
+
+/** What the server says to a change it has queued. */
+@Serializable
+data class PlaylistEdit(val playlistId: String = "")
 
 @Serializable
 data class PlaylistsStatus(
@@ -602,6 +618,16 @@ data class ActivityItem(
     val albumName: String? = null,
     /** Where the web app links the item, such as `/album/<release-group mbid>`. */
     val href: String? = null,
+    /** The download job behind a song row; null on album rows and anything not a download. */
+    val jobId: String? = null,
+    /** Whether the signed-in user may cancel or retry this download. */
+    val canControl: Boolean = false,
+    /** A failed song request Aurral keeps retrying daily, which cancelling stops. */
+    val canStopWatching: Boolean = false,
+    val jobRemoved: Boolean = false,
+    val inQueue: Boolean = false,
+    val libraryAlbumId: String? = null,
+    val albumId: String? = null,
 )
 
 @Serializable
@@ -610,6 +636,8 @@ data class ActivityPage(
     val items: List<ActivityItem> = emptyList(),
     val total: Int = 0,
     val paused: Boolean = false,
+    /** Queued downloads the signed-in user may cancel, all at once. */
+    val cancelable: Int = 0,
 )
 
 // ---------------------------------------------------------------- settings

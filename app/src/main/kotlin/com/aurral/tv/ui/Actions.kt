@@ -2,13 +2,17 @@ package com.aurral.tv.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.aurral.tv.AurralTvApp
 import com.aurral.tv.core.AurralApi
 import com.aurral.tv.core.LibAlbum
 import com.aurral.tv.core.RadioArtist
 import com.aurral.tv.core.Session
+import com.aurral.tv.core.StaticPlaylist
 import com.aurral.tv.core.Track
+import com.aurral.tv.core.VoiceRequest
+import com.aurral.tv.core.findToPlay
 import com.aurral.tv.core.formatDuration
 import com.aurral.tv.core.toTrack
 import com.aurral.tv.data.friendly
@@ -18,7 +22,11 @@ import com.aurral.tv.ui.components.MenuHost
 import com.aurral.tv.ui.components.MenuItem
 import com.aurral.tv.ui.nav.Navigator
 import com.aurral.tv.ui.nav.Route
+import com.aurral.tv.ui.screens.shuffleLibrary
+import com.aurral.tv.ui.screens.startYourRadio
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 val LocalMenu = staticCompositionLocalOf<MenuHost> { error("No menu host") }
 
@@ -70,6 +78,8 @@ class Actions(
         if (id == null) return
         launch("Couldn't change favorites.") {
             val starred = app.favorites.toggle(api, id)
+            // Lists of favorites are read again the next time they open.
+            for (kind in listOf("albums", "artists", "songs")) app.cache.invalidate("${api.serverUrl}|library/$kind/fav/")
             toast(if (starred) "Added $name to favorites" else "Removed $name from favorites")
         }
     }
@@ -219,7 +229,7 @@ class Actions(
     }
 
     /** The long-press menu for a song. [list] and [index] let "Play from here" keep the rest. */
-    fun trackMenu(track: Track, list: List<Track> = emptyList(), index: Int = -1) {
+    fun trackMenu(track: Track, list: List<Track> = emptyList(), index: Int = -1, extra: List<MenuItem> = emptyList()) {
         val items = buildList {
             if (track.isPlayable) {
                 add(MenuItem("Play next", Icons.PlayNext) { player.playNext(listOf(track)); toast("Plays next: ${track.title}") })
@@ -234,6 +244,8 @@ class Actions(
                     toggleFavorite(track.favoriteId, track.title)
                 })
             }
+            if (canPutInPlaylist(track)) add(MenuItem("Add to playlist", Icons.Playlists) { addToPlaylist(track.title) { listOf(track) } })
+            addAll(extra)
             // Songs not in the Library, and Library songs whose file is missing.
             if (track.streamPath == null && session.user?.canRequest == true) {
                 add(MenuItem(if (track.libraryTrackId == null) "Add to Library" else "Download", Icons.Download) { requestTrack(track) })
@@ -247,16 +259,117 @@ class Actions(
     }
 
     /** The long-press menu for a whole collection, given how to load its songs. */
-    fun collectionMenu(title: String, load: suspend (AurralApi) -> List<Track>, extra: List<MenuItem> = emptyList()) {
+    fun collectionMenu(title: String, load: suspend (AurralApi) -> List<Track>, extra: List<MenuItem> = emptyList(), canAdd: Boolean = true) {
         menu.show(
             title,
-            listOf(
+            listOfNotNull(
                 MenuItem("Play", Icons.Play) { playLoaded(load = load) },
                 MenuItem("Shuffle", Icons.Shuffle) { playLoaded(shuffle = true, load = load) },
                 MenuItem("Play next", Icons.PlayNext) { launch("Couldn't queue it.") { player.playNext(load(api)); toast("Plays next: $title") } },
                 MenuItem("Add to queue", Icons.Queue) { launch("Couldn't queue it.") { player.enqueue(load(api)); toast("Added to queue: $title") } },
+                MenuItem("Add to playlist", Icons.Playlists) { addToPlaylist(title, load) }.takeIf { canAdd && canEditPlaylists },
             ) + extra,
         )
+    }
+
+    // ------------------------------------------------------------ playlists
+
+    private val canEditPlaylists: Boolean get() = session.user?.canOpenPlaylists != false
+
+    /** A song Aurral has, or that it may be asked to fetch for the playlist. */
+    private fun canPutInPlaylist(track: Track) = canEditPlaylists && (track.streamPath != null || session.user?.canRequest != false)
+
+    /** Asks which playlist, or a new one, and puts the songs [load] gives in it. */
+    fun addToPlaylist(title: String, load: suspend (AurralApi) -> List<Track>) = launch("Couldn't load your playlists.") {
+        val playlists = api.playlists().staticPlaylists.filterNot { it.isSynced }
+        menu.show(
+            "Add $title to",
+            listOf(MenuItem("New playlist", Icons.Add) { newPlaylist(load) }) +
+                playlists.map { playlist ->
+                    MenuItem(playlist.name, Icons.Playlists) {
+                        launch("Couldn't add to ${playlist.name}.") {
+                            val tracks = load(api)
+                            if (tracks.isEmpty()) return@launch toast("There are no songs to add.")
+                            api.addToPlaylist(playlist.id, tracks)
+                            toast(if (tracks.size == 1) "Added ${tracks[0].title} to ${playlist.name}" else "Added ${tracks.size} songs to ${playlist.name}")
+                            app.playlistsChanged()
+                        }
+                    }
+                },
+        )
+    }
+
+    /** Asks for a name and makes a playlist, holding the songs [load] gives if there is one. */
+    fun newPlaylist(load: (suspend (AurralApi) -> List<Track>)? = null) =
+        menu.ask("New playlist", "Playlist name", "Create") { name ->
+            launch("Couldn't make the playlist.") {
+                val tracks = load?.invoke(api).orEmpty()
+                api.createPlaylist(name, tracks)
+                toast(if (tracks.isEmpty()) "Made $name" else "Made $name with ${if (tracks.size == 1) "1 song" else "${tracks.size} songs"}")
+                app.playlistsChanged()
+            }
+        }
+
+    fun renamePlaylist(playlist: StaticPlaylist) =
+        menu.ask("Rename ${playlist.name}", "Playlist name", "Rename", initial = playlist.name) { name ->
+            if (name != playlist.name) launch("Couldn't rename the playlist.") {
+                api.renamePlaylist(playlist.id, name)
+                toast("Renamed to $name")
+                app.playlistsChanged()
+            }
+        }
+
+    /** Asks first. [onDeleted] runs once the server has agreed, as for leaving the playlist's page. */
+    fun deletePlaylist(playlist: StaticPlaylist, onDeleted: () -> Unit = {}) = menu.show(
+        "Delete ${playlist.name}? Its songs stay in your Library.",
+        listOf(
+            MenuItem("Keep it", null) {},
+            MenuItem("Delete playlist", Icons.Delete) {
+                launch("Couldn't delete the playlist.") {
+                    api.deletePlaylist(playlist.id)
+                    toast("Deleted ${playlist.name}")
+                    app.playlistsChanged()
+                    onDeleted()
+                }
+            },
+        ),
+    )
+
+    /** The long-press menu for one of the user's playlists. */
+    fun playlistMenu(playlist: StaticPlaylist) = collectionMenu(
+        playlist.name,
+        load = { api -> api.playlistJobs(playlist.id).map { it.toTrack(playlist.recordHistory) } },
+        extra = if (!canEditPlaylists || !playlist.isManagedBy(session.user)) emptyList() else listOf(
+            MenuItem("Rename", Icons.Edit) { renamePlaylist(playlist) },
+            MenuItem("Delete playlist", Icons.Delete) { deletePlaylist(playlist) },
+        ),
+        canAdd = false,
+    )
+
+    // ------------------------------------------------------------ voice
+
+    /** Plays what someone asked for aloud, or searches for it when the Library has nothing like it. */
+    fun playSpoken(request: VoiceRequest) = launch("Couldn't play that.") {
+        // Asked for from outside, the app may still be starting.
+        withTimeoutOrNull(10_000) { snapshotFlow { player.connected }.first { it } }
+        if (request.isAnything) {
+            if (player.hasQueue && !request.shuffle) {
+                if (!player.isPlaying) player.toggle()
+            } else {
+                if (request.shuffle) shuffleLibrary(this@Actions) else startYourRadio(this@Actions)
+            }
+            return@launch nav.push(Route.NowPlaying)
+        }
+        val found = api.findToPlay(request)
+        if (found == null) {
+            toast("Nothing in your Library matches “${request.spoken}”.")
+            app.searchFor.value = request.spoken
+            if (nav.current != Route.Search) nav.push(Route.Search)
+        } else {
+            player.play(found.tracks, shuffle = request.shuffle)
+            toast("Playing ${found.label}")
+            nav.push(Route.NowPlaying)
+        }
     }
 }
 

@@ -52,6 +52,8 @@ fun SettingsPageScreen(route: Route.SettingsPage) {
         PAGE_ACCOUNT -> AccountPage()
         PAGE_LISTENING -> ListeningPage()
         PAGE_PLAYBACK -> PlaybackPage()
+        PAGE_APPEARANCE -> AppearancePage()
+        PAGE_IDLE -> IdlePage()
         PAGE_HOME -> HomeRowsPage()
         PAGE_SERVER -> ServerPage()
         PAGE_LICENCES -> LicencesPage()
@@ -300,6 +302,25 @@ private fun PlaybackPage() {
             ) { on -> app.store.updateSettings { it.copy(autoplay = on) } }
         }
 
+        item("crossfade") {
+            SettingChoice(
+                "Crossfade",
+                "Fades each song into the next. An album playing in order keeps its own joins.",
+                listOf(0 to "Off", 3 to "3 seconds", 5 to "5 seconds", 8 to "8 seconds", 12 to "12 seconds"),
+                settings.crossfadeSeconds,
+                "playback:crossfade",
+            ) { seconds -> app.store.updateSettings { it.copy(crossfadeSeconds = seconds) } }
+        }
+        item("cache") {
+            SettingChoice(
+                "Keep songs on the TV",
+                "Loads the playing song and the next ones ahead of time, so music carries on if the server or network drops. Uses up to a quarter of the TV's free space, at most 1 GB, and is emptied when playback next starts.",
+                listOf(0 to "Off", 3 to "Next 3 songs", 5 to "Next 5 songs", 10 to "Next 10 songs"),
+                settings.songsKeptAhead,
+                "playback:cache",
+            ) { songs -> app.store.updateSettings { it.copy(songsKeptAhead = songs) } }
+        }
+
         item("quality-title") { SectionTitle("Quality") }
         item("format") {
             SettingChoice(
@@ -362,15 +383,6 @@ private fun PlaybackPage() {
                 settings.keepScreenOnWithLyrics,
                 "playback:keepon",
             ) { on -> app.store.updateSettings { it.copy(keepScreenOnWithLyrics = on) } }
-        }
-        item("idle") {
-            SettingChoice(
-                "Idle screen",
-                "How long Now Playing waits without the remote before it dims to the cover and title, which move now and then to protect the screen. Any button brings the player back.",
-                listOf(0 to "Never", 15 to "15 seconds", 30 to "30 seconds", 60 to "1 minute", 120 to "2 minutes", 300 to "5 minutes"),
-                settings.idleAfterSeconds,
-                "playback:idle",
-            ) { seconds -> app.store.updateSettings { it.copy(idleAfterSeconds = seconds) } }
         }
     }
 }

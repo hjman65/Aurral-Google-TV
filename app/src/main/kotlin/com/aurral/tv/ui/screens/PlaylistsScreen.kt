@@ -1,5 +1,7 @@
 package com.aurral.tv.ui.screens
 
+import com.aurral.tv.ui.components.TitleTop
+import com.aurral.tv.ui.components.ScreenTitle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,6 +13,7 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,14 +21,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.Text
 import com.aurral.tv.core.PlaylistJob
 import com.aurral.tv.core.toTrack
+import com.aurral.tv.data.Query
+import com.aurral.tv.data.friendly
 import com.aurral.tv.data.query
 import com.aurral.tv.ui.Icons
 import com.aurral.tv.ui.LocalApi
 import com.aurral.tv.ui.LocalApp
+import com.aurral.tv.ui.LocalMenu
 import com.aurral.tv.ui.LocalNavigator
 import com.aurral.tv.ui.LocalSession
 import com.aurral.tv.ui.components.ActionButton
@@ -33,12 +37,16 @@ import com.aurral.tv.ui.components.EmptyView
 import com.aurral.tv.ui.components.ErrorView
 import com.aurral.tv.ui.components.Loading
 import com.aurral.tv.ui.components.MediaCard
+import com.aurral.tv.ui.components.MenuItem
 import com.aurral.tv.ui.components.ScreenPadding
 import com.aurral.tv.ui.components.StillWhenVisibleScrolling
 import com.aurral.tv.ui.components.Shelf
 import com.aurral.tv.ui.nav.Route
 import com.aurral.tv.ui.rememberActions
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Ways to find new music: the user's flows first, then Browse playlists by category. Made for you lives on Home. */
 @Composable
@@ -57,9 +65,9 @@ fun DiscoverScreen() {
         return if (error != null && !browse.loading && !mine.loading) ErrorView(error, { mine.refresh(); browse.refresh() }) else Loading()
     }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 28.dp, bottom = 48.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = TitleTop, bottom = 48.dp)) {
         item("title") {
-            Text("Discover", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp))
+            ScreenTitle("Discover", Modifier.padding(bottom = 6.dp))
         }
         if (flows.isNotEmpty()) {
             item("flows") {
@@ -114,15 +122,26 @@ internal fun PlaylistGrid() {
     val mine = query("playlists/status", staleMs = 15_000) { it.playlists() }
     val status = mine.data ?: return if (mine.error != null && !mine.loading) ErrorView(mine.error!!, mine::refresh) else Loading()
     val playlists = status.staticPlaylists
-    if (playlists.isEmpty()) {
-        return EmptyView("No playlists yet", "Make playlists in Aurral's web app, or save one from Discover.")
-    }
+    val actions = rememberActions()
+    RefreshOnPlaylistChange(mine)
     LazyVerticalGrid(
         columns = GridCells.Adaptive(170.dp),
         contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 12.dp, bottom = 48.dp),
         horizontalArrangement = Arrangement.spacedBy(24.dp),
         verticalArrangement = Arrangement.spacedBy(26.dp),
     ) {
+        item("new") {
+            MediaCard(
+                title = "New playlist",
+                subtitle = if (playlists.isEmpty()) "Then hold OK on songs to add them" else null,
+                artwork = null,
+                width = Dp.Unspecified,
+                placeholder = Icons.Add,
+                onClick = { actions.newPlaylist() },
+                focusKey = "pl:new",
+                primary = playlists.isEmpty(),
+            )
+        }
         itemsIndexed(playlists, key = { _, playlist -> playlist.id }) { index, playlist ->
             MediaCard(
                 title = playlist.name,
@@ -131,11 +150,21 @@ internal fun PlaylistGrid() {
                 width = Dp.Unspecified,
                 placeholder = Icons.Playlists,
                 onClick = { nav.push(Route.Playlist(playlist.id, playlist.name, isFlow = false)) },
+                onLongClick = { actions.playlistMenu(playlist) },
                 focusKey = "pl:static:${playlist.id}",
                 primary = index == 0,
             )
         }
     }
+}
+
+/** Reads the playlists again after one was changed, here or from a song's menu. */
+@Composable
+private fun RefreshOnPlaylistChange(vararg queries: Query<*>) {
+    val app = LocalApp.current
+    val changes by app.playlistChanges.collectAsState()
+    val seen = remember { changes }
+    LaunchedEffect(changes) { if (changes != seen) queries.forEach { it.refresh() } }
 }
 
 private fun PlaylistJob.statusLabel(): String? = when (status) {
@@ -153,6 +182,7 @@ fun PlaylistScreen(route: Route.Playlist) {
     val actions = rememberActions()
     val api = LocalApi.current
     val app = LocalApp.current
+    val nav = LocalNavigator.current
     val session = LocalSession.current
     val status = query("playlists/status", staleMs = 15_000) { it.playlists() }
     val jobs = query("playlist/${route.id}", staleMs = 10_000) { it.playlistJobs(route.id) }
@@ -161,7 +191,17 @@ fun PlaylistScreen(route: Route.Playlist) {
     val flow = status.data?.flows?.firstOrNull { it.id == route.id }
     val playlist = status.data?.staticPlaylists?.firstOrNull { it.id == route.id }
     val recordHistory = flow?.recordHistory ?: playlist?.recordHistory ?: true
-    val list = jobs.data.orEmpty()
+    // Songs taken out or moved show so at once, before the server has done it.
+    var removed by remember { mutableStateOf(emptySet<String>()) }
+    var order by remember { mutableStateOf<List<String>?>(null) }
+    var saveOrder by remember { mutableStateOf<Job?>(null) }
+    RefreshOnPlaylistChange(status, jobs)
+    val list = remember(jobs.data, removed, order) {
+        val places = order?.withIndex()?.associate { (place, id) -> id to place }
+        jobs.data.orEmpty().filterNot { it.id in removed }.let { left ->
+            if (places == null) left else left.sortedBy { places[it.id] ?: Int.MAX_VALUE }
+        }
+    }
     val tracks = list.map { it.toTrack(recordHistory) }
     val labels = list.associate { "job:${it.id}" to it.statusLabel() }
     val busy = list.any { it.status in setOf("pending", "downloading", "searching", "processing") }
@@ -177,7 +217,72 @@ fun PlaylistScreen(route: Route.Playlist) {
 
     val data = jobs.data ?: return if (jobs.error != null) ErrorView(jobs.error!!, jobs::refresh) else Loading(holdFocus = true)
     val ready = tracks.count { it.isPlayable }
-    val pending = data.size - ready
+    val pending = list.size - ready
+    val menu = LocalMenu.current
+    val editable = playlist?.takeIf { session.user?.canOpenPlaylists != false }
+
+    fun remove(job: PlaylistJob) {
+        removed = removed + job.id
+        app.scope.launch {
+            try {
+                api.removeFromPlaylist(route.id, job.id)
+                actions.toast("Removed ${job.trackName}")
+                app.playlistsChanged()
+            } catch (e: Exception) {
+                removed = removed - job.id
+                actions.toast("Couldn't remove it. ${e.friendly()}")
+            }
+        }
+    }
+
+    fun moveTo(id: String, to: Int) {
+        val ids = (order ?: jobs.data.orEmpty().map { it.id }).filterNot { it in removed }.toMutableList()
+        if (!ids.remove(id)) return
+        ids.add(to.coerceIn(0, ids.size), id)
+        order = ids
+        // Several moves in a row are saved once, as they end up.
+        saveOrder?.cancel()
+        saveOrder = app.scope.launch {
+            delay(800)
+            try {
+                api.reorderPlaylist(route.id, ids)
+                app.playlistsChanged()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                order = null
+                actions.toast("Couldn't move it. ${e.friendly()}")
+            }
+        }
+    }
+
+    // Up and down leave the menu open, to move a song several places.
+    fun moveMenu(job: PlaylistJob, at: Int, last: Int, movedDown: Boolean = false) {
+        fun step(to: Int, stay: Boolean) {
+            moveTo(job.id, to)
+            if (stay) moveMenu(job, to, last, movedDown = to > at)
+        }
+        val up = MenuItem("Up", Icons.Up) { step(at - 1, stay = true) }.takeIf { at > 0 }
+        val down = MenuItem("Down", Icons.Down) { step(at + 1, stay = true) }.takeIf { at < last }
+        menu.show(
+            "${job.trackName} is number ${at + 1} of ${last + 1}",
+            // The way it was just moved comes first, so pressing OK again keeps going.
+            (if (movedDown) listOfNotNull(down, up) else listOfNotNull(up, down)) + listOfNotNull(
+                MenuItem("To the top", Icons.Move) { step(0, stay = false) }.takeIf { at > 0 },
+                MenuItem("To the end", Icons.Move) { step(last, stay = false) }.takeIf { at < last },
+                MenuItem("Done", Icons.Check) {},
+            ),
+        )
+    }
+
+    fun editItems(index: Int): List<MenuItem> {
+        if (editable == null || editable.isSynced) return emptyList()
+        val job = list[index]
+        return listOfNotNull(
+            MenuItem("Move", Icons.Move) { moveMenu(job, index, list.lastIndex) }.takeIf { list.size > 1 },
+            MenuItem("Remove from playlist", Icons.Delete) { remove(job) },
+        )
+    }
 
     StillWhenVisibleScrolling { LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp)) {
         item("header") {
@@ -188,7 +293,7 @@ fun PlaylistScreen(route: Route.Playlist) {
                 subtitle = playlist?.ownerUsername?.let { "By $it" },
                 placeholder = Icons.Playlists,
                 detail = listOfNotNull(
-                    songCount(data.size),
+                    songCount(list.size),
                     totalLength(tracks),
                     if (pending > 0) "$pending not ready yet" else null,
                     if (!recordHistory) "Not saved to listening history" else null,
@@ -196,6 +301,10 @@ fun PlaylistScreen(route: Route.Playlist) {
             ) {
                 ActionButton("Play", Icons.Play, { actions.play(tracks) }, emphasized = true, enabled = ready > 0, focusKey = "playlist:play", primary = true)
                 ActionButton("Shuffle", Icons.Shuffle, { actions.play(tracks, shuffle = true) }, enabled = ready > 0, focusKey = "playlist:shuffle")
+                if (editable != null && editable.isManagedBy(session.user)) {
+                    ActionButton("Rename", Icons.Edit, { actions.renamePlaylist(editable) }, focusKey = "playlist:rename")
+                    ActionButton("Delete", Icons.Delete, { actions.deletePlaylist(editable) { if (nav.current == route) nav.pop() } }, focusKey = "playlist:delete")
+                }
                 if (flow != null && session.user?.canOpenPlaylists == true) {
                     ActionButton(
                         if (running) "Refreshing…" else "Refresh flow",
@@ -214,11 +323,11 @@ fun PlaylistScreen(route: Route.Playlist) {
                 }
             }
         }
-        if (data.isEmpty()) {
+        if (list.isEmpty()) {
             item("empty") {
                 EmptyView(
                     "Nothing here yet",
-                    if (route.isFlow) "Aurral fills a flow when it runs. Choose Refresh flow to run it now." else "Add songs in Aurral's web app.",
+                    if (route.isFlow) "Aurral fills a flow when it runs. Choose Refresh flow to run it now." else "Hold OK on any song or album and choose Add to playlist.",
                 )
             }
         }
@@ -226,8 +335,8 @@ fun PlaylistScreen(route: Route.Playlist) {
             "playlisttrack",
             tracks,
             numbered = true,
-            onPlay = { index -> if (tracks[index].isPlayable) actions.play(tracks, index) else actions.trackMenu(tracks[index]) },
-            onMenu = { actions.trackMenu(tracks[it], tracks, it) },
+            onPlay = { index -> if (tracks[index].isPlayable) actions.play(tracks, index) else actions.trackMenu(tracks[index], extra = editItems(index)) },
+            onMenu = { actions.trackMenu(tracks[it], tracks, it, editItems(it)) },
             showAlbum = true,
             status = { labels[it.key] },
         )

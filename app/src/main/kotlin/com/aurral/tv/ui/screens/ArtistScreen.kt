@@ -2,11 +2,15 @@ package com.aurral.tv.ui.screens
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.remember
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
@@ -249,35 +253,39 @@ private fun albumCount(count: Int) = if (count == 1) "1 release" else "$count re
 private fun ArtistBanner(artwork: String?, modifier: Modifier = Modifier) {
     val api = LocalApi.current
     val url = remember(artwork) { artworkUrl(api, artwork, 1280) } ?: return
-    Box(modifier) {
+    // The photo itself is faded, rather than covered in the page's color, so it melts into any background.
+    Box(
+        modifier
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                // Nearly gone at the screen's edge, under the menu icons, clearer from behind the
+                // photo and title on, and almost whole on the right.
+                drawRect(
+                    Brush.horizontalGradient(
+                        0f to Color.Black.copy(alpha = 0.08f),
+                        0.1f to Color.Black.copy(alpha = 0.28f),
+                        0.5f to Color.Black.copy(alpha = 0.65f),
+                        1f to Color.Black.copy(alpha = 0.9f),
+                    ),
+                    blendMode = BlendMode.DstIn,
+                )
+                drawRect(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.85f),
+                        0.55f to Color.Black.copy(alpha = 0.55f),
+                        1f to Color.Transparent,
+                    ),
+                    blendMode = BlendMode.DstIn,
+                )
+            },
+    ) {
         AsyncImage(
             model = url,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             alignment = BiasAlignment(0f, -0.4f),
             modifier = Modifier.fillMaxSize().alpha(0.5f),
-        )
-        // Darker on the left, behind the photo and title, and fading to the page at the bottom.
-        Box(
-            Modifier.fillMaxSize().background(
-                // Nearly the page colour at the screen's edge, under the menu icons, easing
-                // off behind the photo and title and almost clear on the right.
-                Brush.horizontalGradient(
-                    0f to AurralColors.Background.copy(alpha = 0.92f),
-                    0.1f to AurralColors.Background.copy(alpha = 0.72f),
-                    0.5f to AurralColors.Background.copy(alpha = 0.35f),
-                    1f to AurralColors.Background.copy(alpha = 0.1f),
-                ),
-            ),
-        )
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0f to AurralColors.Background.copy(alpha = 0.15f),
-                    0.55f to AurralColors.Background.copy(alpha = 0.45f),
-                    1f to AurralColors.Background,
-                ),
-            ),
         )
     }
 }

@@ -1,5 +1,12 @@
 package com.aurral.tv.ui.screens
 
+import com.aurral.tv.ui.components.tabColors
+import com.aurral.tv.ui.components.TitleTop
+import com.aurral.tv.ui.components.ScreenTitle
+import com.aurral.tv.ui.components.LocalMenuEntryFocus
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.foundation.layout.height
 import android.text.format.DateUtils
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +41,13 @@ import androidx.tv.material3.Text
 import com.aurral.tv.core.ActivityItem
 import com.aurral.tv.data.query
 import com.aurral.tv.ui.AurralColors
+import com.aurral.tv.ui.Icons
+import com.aurral.tv.ui.LocalApi
+import com.aurral.tv.ui.LocalMenu
+import com.aurral.tv.ui.LocalSession
+import com.aurral.tv.ui.rememberActions
+import com.aurral.tv.ui.components.ActionButton
+import com.aurral.tv.ui.components.MenuItem
 import com.aurral.tv.ui.LocalNavigator
 import com.aurral.tv.ui.components.EmptyView
 import com.aurral.tv.ui.components.ErrorView
@@ -53,6 +67,68 @@ fun ActivityScreen() {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val view = views[tab].first
     val page = query("activity/$view", staleMs = 5_000) { it.activity(view) }
+    val api = LocalApi.current
+    val menu = LocalMenu.current
+    val actions = rememberActions()
+    val nav = LocalNavigator.current
+
+    // Runs a cancel, then reloads the list so the row changes straight away.
+    fun cancel(failure: String, done: String, block: suspend () -> Unit) = actions.launch(failure) {
+        block()
+        actions.toast(done)
+        page.refresh()
+    }
+
+    val canRetry = LocalSession.current.user?.canRequest != false
+
+    fun retryAll(items: List<ActivityItem>) = actions.launch("Couldn't retry the downloads.") {
+        // One the server turns down doesn't stop the rest.
+        val results = items.map { item -> runCatching { api.retryJob(item.jobId!!) } }
+        val started = results.count { it.isSuccess }
+        if (started == 0) throw results.first().exceptionOrNull()!!
+        actions.toast("Looking again for ${songCount(started)}")
+        page.refresh()
+    }
+
+    fun openMenu(item: ActivityItem) {
+        val href = item.href.orEmpty()
+        val albumMbid = href.removePrefix("/album/").takeIf { href.startsWith("/album/") && it.isNotBlank() }
+        val artistMbid = href.removePrefix("/artist/").takeIf { href.startsWith("/artist/") && it.isNotBlank() }
+        val items = buildList {
+            if (albumMbid != null) {
+                add(MenuItem("Go to album", Icons.Album) {
+                    nav.push(Route.Album(releaseGroupMbid = albumMbid, title = item.albumName ?: item.title, artist = item.artistName.orEmpty()))
+                })
+            }
+            if (artistMbid != null) {
+                add(MenuItem("Go to artist", Icons.Person) {
+                    nav.push(Route.Artist(mbid = artistMbid, name = item.artistName ?: item.title))
+                })
+            }
+            if (canRetry && item.canRetry) add(MenuItem("Try again", Icons.Refresh) { retryAll(listOf(item)) })
+            cancelChoice(item)?.let { choice ->
+                add(MenuItem(choice.label, Icons.Close) {
+                    if (choice.wholeAlbum) {
+                        cancel("Couldn't cancel the album.", "Cancelled: ${item.title}") { api.cancelAlbum(choice.id) }
+                    } else {
+                        cancel("Couldn't cancel it.", "Cancelled: ${item.title}") { api.cancelJob(choice.id) }
+                    }
+                })
+            }
+        }
+        // Nothing to cancel: OK goes straight to the album or artist, as before.
+        if (items.size == 1 && cancelChoice(item) == null && !(canRetry && item.canRetry)) items.single().action() else menu.show(item.title, items)
+    }
+
+    fun cancelAll(count: Int) = menu.show(
+        "Cancel $count queued download${if (count == 1) "" else "s"}?",
+        listOf(
+            MenuItem("Cancel them", Icons.Close) {
+                cancel("Couldn't cancel the downloads.", "Downloads cancelled") { api.cancelAllDownloads() }
+            },
+            MenuItem("Keep downloading", null) {},
+        ),
+    )
 
     // Downloads move along on their own, so the list keeps itself current.
     LaunchedEffect(view) {
@@ -62,23 +138,51 @@ fun ActivityScreen() {
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(top = 28.dp)) {
-        Row(Modifier.padding(horizontal = ScreenPadding), verticalAlignment = Alignment.CenterVertically) {
-            Text("Activity", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(end = 32.dp))
-            TabRow(selectedTabIndex = tab) {
+    val menuEntry = LocalMenuEntryFocus.current
+    val toMenu = Modifier.focusProperties { if (menuEntry != null) left = menuEntry }
+    Column(Modifier.fillMaxSize().padding(top = TitleTop)) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            ScreenTitle("Activity")
+            // Up from the list returns to the tab showing, not to whichever sits nearest.
+            TabRow(selectedTabIndex = tab, modifier = Modifier.focusRestorer()) {
                 views.forEachIndexed { index, (_, label) ->
-                    Tab(selected = tab == index, onFocus = { tab = index }, modifier = Modifier.rememberFocus("activity:tab:$index", primary = index == tab)) {
+                    Tab(
+                        selected = tab == index,
+                        onFocus = { tab = index },
+                        colors = tabColors(),
+                        modifier = (if (index == 0) toMenu else Modifier).rememberFocus("activity:tab:$index", primary = index == tab),
+                    ) {
                         Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                     }
                 }
             }
-            Spacer(Modifier.weight(1f))
-            page.data?.let {
-                Text(
-                    if (it.paused) "Downloads paused" else "${it.total} ${if (tab == 0) "in progress" else "recent"}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (it.paused) AurralColors.Warning else AurralColors.Subtle,
-                )
+            // As tall without its buttons as with them, so the list doesn't move when they come and go.
+            Row(
+                Modifier.padding(horizontal = ScreenPadding).padding(top = 6.dp).height(28.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                // Failed ones only: a cancelled download was cancelled on purpose.
+                val failed = page.data?.items?.filter { it.canRetry && it.status == "failed" }?.takeIf { canRetry && it.size > 1 }
+                if (failed != null) {
+                    ActionButton(
+                        "Retry ${failed.size} failed", Icons.Refresh, onClick = { retryAll(failed) }, small = true,
+                        modifier = toMenu, focusKey = "activity:retryAll",
+                    )
+                }
+                page.data?.takeIf { tab == 0 && it.cancelable > 0 }?.let {
+                    ActionButton(
+                        "Cancel all", Icons.Close, onClick = { cancelAll(it.cancelable) }, small = true,
+                        modifier = if (failed == null) toMenu else Modifier, focusKey = "activity:cancelAll",
+                    )
+                }
+                page.data?.let {
+                    Text(
+                        if (it.paused) "Downloads paused" else "${it.total} ${if (tab == 0) "in progress" else "recent"}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (it.paused) AurralColors.Warning else AurralColors.Subtle,
+                    )
+                }
             }
         }
         val data = page.data
@@ -90,29 +194,20 @@ fun ActivityScreen() {
                 if (tab == 0) "Albums and songs you add to your Library show here while Aurral fetches them." else null,
             )
             else -> LazyColumn(
-                contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 16.dp, bottom = 48.dp),
+                contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 10.dp, bottom = 48.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                items(data.items, key = { it.id }) { ActivityRow(it) }
+                items(data.items, key = { it.id }) { item -> ActivityRow(item) { openMenu(item) } }
             }
         }
     }
 }
 
 @Composable
-private fun ActivityRow(item: ActivityItem) {
-    val nav = LocalNavigator.current
+private fun ActivityRow(item: ActivityItem, onClick: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
-    val href = item.href.orEmpty()
-    val albumMbid = href.removePrefix("/album/").takeIf { href.startsWith("/album/") && it.isNotBlank() }
-    val artistMbid = href.removePrefix("/artist/").takeIf { href.startsWith("/artist/") && it.isNotBlank() }
     Surface(
-        onClick = {
-            when {
-                albumMbid != null -> nav.push(Route.Album(releaseGroupMbid = albumMbid, title = item.albumName ?: item.title, artist = item.artistName.orEmpty()))
-                artistMbid != null -> nav.push(Route.Artist(mbid = artistMbid, name = item.artistName ?: item.title))
-            }
-        },
+        onClick = onClick,
         modifier = Modifier.fillMaxWidth().rememberFocus("activity:${item.id}"),
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
@@ -139,7 +234,7 @@ private fun ActivityRow(item: ActivityItem) {
                     style = MaterialTheme.typography.labelLarge,
                     color = when (item.status) {
                         "failed", "error" -> AurralColors.Error
-                        "completed", "done", "available", "imported" -> AurralColors.Brand
+                        "completed", "done", "available", "imported" -> AurralColors.Success
                         else -> AurralColors.Warning
                     },
                 )
@@ -159,4 +254,28 @@ private fun relativeTime(iso: String?): String? {
         }.getOrNull()
     } ?: return null
     return DateUtils.getRelativeTimeSpanString(millis, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
+}
+
+/** A song whose download failed or was cancelled, and that this user may try again, as in the web app. */
+internal val ActivityItem.canRetry: Boolean
+    get() = kind == "track_download" && jobId != null && !jobRemoved && canControl && (status == "failed" || status == "cancelled")
+
+internal data class CancelChoice(val label: String, val id: String, val wholeAlbum: Boolean)
+
+/**
+ * How an Activity row can be cancelled, matching what the web app offers.
+ * Null when the signed-in user can't cancel it.
+ */
+internal fun cancelChoice(item: ActivityItem): CancelChoice? {
+    val active = item.status == "pending" || item.status == "processing"
+    val jobId = item.jobId
+    if (item.kind == "track_download" && jobId != null && !item.jobRemoved) {
+        if (item.canControl && active) return CancelChoice("Cancel download", jobId, false)
+        if (item.canStopWatching) return CancelChoice("Stop retrying this song", jobId, false)
+    }
+    if (item.kind == "album_download" && item.inQueue) {
+        val album = item.libraryAlbumId ?: item.albumId ?: return null
+        return CancelChoice("Cancel album download", album, true)
+    }
+    return null
 }

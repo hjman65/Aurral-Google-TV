@@ -528,6 +528,67 @@ class AurralApi(
 
     suspend fun playlistJobs(playlistId: String): List<PlaylistJob> = get("playlists/jobs/${urlSegment(playlistId)}")
 
+    /** Makes a playlist holding [tracks], which may be none, and gives its id. Aurral fetches songs it doesn't have. */
+    suspend fun createPlaylist(name: String, tracks: List<Track> = emptyList()): String =
+        send<JsonObject, PlaylistEdit>(
+            "POST",
+            "playlists/static-playlists",
+            buildJsonObject {
+                put("name", name.trim())
+                put("tracks", playlistTracks(tracks))
+            },
+        ).playlistId
+
+    suspend fun addToPlaylist(playlistId: String, tracks: List<Track>) {
+        call(
+            "POST",
+            "playlists/static-playlists/${urlSegment(playlistId)}/tracks",
+            body = buildJsonObject { put("tracks", playlistTracks(tracks)) }.toString(),
+        )
+    }
+
+    /** Takes a song, by its [PlaylistJob.id], out of a playlist. The file stays in the Library. */
+    suspend fun removeFromPlaylist(playlistId: String, jobId: String) {
+        call("DELETE", "playlists/static-playlists/${urlSegment(playlistId)}/tracks/${urlSegment(jobId)}")
+    }
+
+    /** Puts a playlist's songs in the order of [jobIds], which must name them all. */
+    suspend fun reorderPlaylist(playlistId: String, jobIds: List<String>) {
+        call(
+            "PUT",
+            "playlists/static-playlists/${urlSegment(playlistId)}/track-order",
+            body = buildJsonObject { put("jobIds", buildJsonArray { jobIds.forEach { add(JsonPrimitive(it)) } }) }.toString(),
+        )
+    }
+
+    suspend fun renamePlaylist(playlistId: String, name: String) {
+        call("PUT", "playlists/static-playlists/${urlSegment(playlistId)}", body = buildJsonObject { put("name", name.trim()) }.toString())
+    }
+
+    /** Deletes a playlist. Its songs' files stay. */
+    suspend fun deletePlaylist(playlistId: String) {
+        call("DELETE", "playlists/static-playlists/${urlSegment(playlistId)}")
+    }
+
+    /** Songs as the playlist routes take them. The Library ids have Aurral use the very file, not search for the song. */
+    private fun playlistTracks(tracks: List<Track>) = buildJsonArray {
+        tracks.forEach { track ->
+            add(
+                buildJsonObject {
+                    put("trackName", track.title)
+                    put("artistName", track.artist)
+                    track.album?.let { put("albumName", it) }
+                    track.artistMbid?.let { put("artistMbid", it) }
+                    track.albumMbid?.let { put("albumMbid", it) }
+                    track.trackMbid?.let { put("trackMbid", it) }
+                    track.durationMs?.let { put("durationMs", it) }
+                    track.libraryTrackId?.let { put("libraryTrackId", it) }
+                    track.libraryAlbumId?.let { put("libraryAlbumId", it) }
+                },
+            )
+        }
+    }
+
     suspend fun runFlow(flowId: String) {
         call("POST", "playlists/start/${urlSegment(flowId)}")
     }
@@ -679,6 +740,26 @@ class AurralApi(
 
     suspend fun activity(view: String = "queue", limit: Int = 50): ActivityPage =
         get("requests/page", mapOf("view" to view, "limit" to limit))
+
+    /** Cancels one song's download; for a failed request, stops Aurral retrying it. */
+    suspend fun cancelJob(jobId: String) {
+        call("POST", "playlists/jobs/${urlSegment(jobId)}/cancel")
+    }
+
+    /** Has Aurral look again for a song whose download failed or was cancelled. */
+    suspend fun retryJob(jobId: String) {
+        call("POST", "playlists/jobs/${urlSegment(jobId)}/retry")
+    }
+
+    /** Cancels every download still running for a Library album. */
+    suspend fun cancelAlbum(albumId: String) {
+        call("POST", "library/albums/${urlSegment(albumId)}/cancel")
+    }
+
+    /** Cancels every queued download the signed-in user may cancel. */
+    suspend fun cancelAllDownloads() {
+        call("POST", "playlists/jobs/cancel")
+    }
 
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
