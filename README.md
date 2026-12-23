@@ -23,12 +23,14 @@ Aurral TV plays your Aurral Library, flows and playlists on the TV, all from the
 
 <table>
   <tr>
-    <td><img src="docs/screenshots/home.png" alt="Home: Start listening and Recently played" /></td>
-    <td><img src="docs/screenshots/library.png" alt="Library: albums with filters and sorting" /></td>
+    <td><img src="docs/screenshots/library.png" alt="Library: songs with Play, Shuffle, filters and sorting, over the playing cover blurred" /></td>
+    <td><img src="docs/screenshots/lyrics.png" alt="Now Playing with synced lyrics beside the player" /></td>
+    <td><img src="docs/screenshots/search.png" alt="Search: a microphone button and a search field" /></td>
   </tr>
   <tr>
-    <td align="center">Home</td>
     <td align="center">Library</td>
+    <td align="center">Lyrics</td>
+    <td align="center">Search by voice or text</td>
   </tr>
 </table>
 
