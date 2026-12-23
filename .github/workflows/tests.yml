@@ -40,5 +40,5 @@ jobs:
       - name: Core tests
         run: ./gradlew :core:test
 
-      - name: Lint and build the app
-        run: ./gradlew :app:lintDebug :app:assembleDebug
+      - name: Test, lint and build the app
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug

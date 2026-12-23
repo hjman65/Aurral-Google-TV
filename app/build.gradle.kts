@@ -24,8 +24,8 @@ android {
         applicationId = "com.aurral.tv"
         minSdk = 24
         targetSdk = 36
-        versionCode = 17
-        versionName = "0.6.0"
+        versionCode = 18
+        versionName = "0.6.1"
     }
 
     signingConfigs {
@@ -109,4 +109,6 @@ dependencies {
 
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
+
+    testImplementation(libs.junit)
 }

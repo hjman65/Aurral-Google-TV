@@ -172,6 +172,8 @@ class AurralTvApp : Application(), SingletonImageLoader.Factory {
         store.lastAddress = session.serverUrl
         // Signing in again as a saved user replaces the saved copy.
         store.saveAccounts(store.accounts.value.filterNot { sameAccount(it, session) })
+        // What the last server couldn't convert says nothing about this one.
+        com.aurral.tv.playback.MediaItems.conversionFailed = false
         store.saveSession(session)
         bind(session)
     }

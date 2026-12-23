@@ -13,7 +13,7 @@ import kotlinx.serialization.encodeToString
 import java.util.Locale
 import kotlin.random.Random
 
-/** Settings that belong to this TV rather than to the Aurral account. */
+/** How music plays on this TV for one user. */
 @Serializable
 data class PlaybackSettings(
     /** Keep playing similar music from the Library when the queue runs out. */
@@ -70,7 +70,7 @@ enum class PlayerBackground {
     PLAIN,
 }
 
-/** How the app looks on this TV. Colors are 0xRRGGBB. */
+/** How the app looks for one user. Colors are 0xRRGGBB. */
 @Serializable
 data class Appearance(
     /** Dark text on a light background, rather than light on dark. */
@@ -95,10 +95,18 @@ data class LibraryFilter(
     val direction: String = "asc",
 )
 
+/** Everything one user, on one server, has set on this TV. */
+@Serializable
+private data class UserSettings(
+    val playback: PlaybackSettings = PlaybackSettings(),
+    val appearance: Appearance = Appearance(),
+    val libraryFilters: Map<String, LibraryFilter> = emptyMap(),
+)
+
 /**
  * What the app keeps between launches: the session (in the app's private
- * storage, which other apps can't read and backups leave out) and the TV's
- * settings. The password is never stored; Aurral renews a session while it's
+ * storage, which other apps can't read and backups leave out) and each
+ * user's settings. The password is never stored; Aurral renews a session while it's
  * used, so a TV that plays music now and then stays signed in.
  */
 class AppStore(private val prefs: SharedPreferences) {
@@ -109,32 +117,71 @@ class AppStore(private val prefs: SharedPreferences) {
     /** Other users signed in on this TV, kept so Settings can switch back to them without a password. */
     val accounts: StateFlow<List<Session>> = _accounts.asStateFlow()
 
-    private val _settings = MutableStateFlow(readSettings())
+    /** Each user's settings, by [userKey]. They stay when a user signs out, for when they come back. */
+    private var users: Map<String, UserSettings> = readUsers()
+
+    private val _settings = MutableStateFlow(current().playback)
     val settings: StateFlow<PlaybackSettings> = _settings.asStateFlow()
 
-    private val _appearance = MutableStateFlow(
-        prefs.getString(KEY_APPEARANCE, null)?.let {
-            runCatching { AurralJson.decodeFromString(Appearance.serializer(), it) }.getOrNull()
-        } ?: Appearance(),
-    )
+    private val _appearance = MutableStateFlow(current().appearance)
     val appearance: StateFlow<Appearance> = _appearance.asStateFlow()
+
+    fun updateSettings(change: (PlaybackSettings) -> PlaybackSettings) {
+        val next = change(_settings.value)
+        update { it.copy(playback = next) }
+        _settings.value = next
+    }
 
     fun updateAppearance(change: (Appearance) -> Appearance) {
         val next = change(_appearance.value)
-        prefs.edit().putString(KEY_APPEARANCE, AurralJson.encodeToString(Appearance.serializer(), next)).apply()
+        update { it.copy(appearance = next) }
         _appearance.value = next
     }
 
-    private var libraryFilters: Map<String, LibraryFilter> = prefs.getString(KEY_LIBRARY_FILTERS, null)?.let {
-        runCatching { AurralJson.decodeFromString<Map<String, LibraryFilter>>(it) }.getOrNull()
-    } ?: emptyMap()
-
     /** The filter last picked on a Library [tab] (albums, artists or songs). */
-    fun libraryFilter(tab: String): LibraryFilter = libraryFilters[tab] ?: LibraryFilter()
+    fun libraryFilter(tab: String): LibraryFilter = current().libraryFilters[tab] ?: LibraryFilter()
 
-    fun saveLibraryFilter(tab: String, filter: LibraryFilter) {
-        libraryFilters = libraryFilters + (tab to filter)
-        prefs.edit().putString(KEY_LIBRARY_FILTERS, AurralJson.encodeToString(libraryFilters)).apply()
+    fun saveLibraryFilter(tab: String, filter: LibraryFilter) = update { it.copy(libraryFilters = it.libraryFilters + (tab to filter)) }
+
+    /** The same person on two servers is two users. */
+    private fun userKey(session: Session) = "${session.serverUrl}|${session.user?.id}"
+
+    private fun current(): UserSettings = _session.value?.let { users[userKey(it)] } ?: UserSettings()
+
+    private fun update(change: (UserSettings) -> UserSettings) {
+        val session = _session.value ?: return
+        saveUsers(users + (userKey(session) to change(current())))
+    }
+
+    private fun saveUsers(next: Map<String, UserSettings>) {
+        users = next
+        prefs.edit().putString(KEY_USERS, AurralJson.encodeToString(next)).apply()
+    }
+
+    private inline fun <reified T> read(key: String): T? =
+        prefs.getString(key, null)?.let { runCatching { AurralJson.decodeFromString<T>(it) }.getOrNull() }
+
+    /**
+     * Until 0.6.0 everyone on the TV shared their settings. Each user here
+     * keeps what it had, and changes only their own from then on. With nobody
+     * here, as after a session ended, they wait for the next to sign in.
+     */
+    private fun readUsers(): Map<String, UserSettings> {
+        if (prefs.contains(KEY_USERS)) return read(KEY_USERS) ?: emptyMap()
+        val old = OLD_KEYS.filter(prefs::contains)
+        if (old.isEmpty()) return emptyMap()
+        val shared = UserSettings(
+            // Before there were more settings, only autoplay was kept.
+            read(KEY_SETTINGS) ?: PlaybackSettings(autoplay = prefs.getBoolean(KEY_AUTOPLAY, true)),
+            read(KEY_APPEARANCE) ?: Appearance(),
+            read(KEY_LIBRARY_FILTERS) ?: emptyMap(),
+        )
+        // A test build kept only the look for each user.
+        val looks = read<Map<String, Appearance>>(KEY_LOOKS).orEmpty()
+        val here = (listOfNotNull(_session.value) + _accounts.value).map(::userKey)
+        val each = here.ifEmpty { listOf(NEXT_USER) }.associateWith { key -> looks[key]?.let { shared.copy(appearance = it) } ?: shared }
+        prefs.edit().putString(KEY_USERS, AurralJson.encodeToString(each)).apply { old.forEach(::remove) }.apply()
+        return each
     }
 
     /** The address of the last server used, offered again after signing out. */
@@ -167,37 +214,39 @@ class AppStore(private val prefs: SharedPreferences) {
         _accounts.value = accounts
     }
 
-    private fun readSettings(): PlaybackSettings {
-        val stored = prefs.getString(KEY_SETTINGS, null)?.let {
-            runCatching { AurralJson.decodeFromString(PlaybackSettings.serializer(), it) }.getOrNull()
-        }
-        // Before there were more settings, only autoplay was kept.
-        return stored ?: PlaybackSettings(autoplay = prefs.getBoolean(KEY_AUTOPLAY, true))
-    }
-
     fun saveSession(session: Session?) {
         prefs.edit().apply {
             if (session == null) remove(KEY_SESSION)
             else putString(KEY_SESSION, AurralJson.encodeToString(Session.serializer(), session))
         }.apply()
+        // Signed out, the sign-in screen keeps the look of whoever was here.
+        if (session != null) {
+            val waiting = users[NEXT_USER]
+            if (waiting != null) saveUsers(users - NEXT_USER + (userKey(session) to (users[userKey(session)] ?: waiting)))
+            val theirs = users[userKey(session)] ?: UserSettings()
+            _settings.value = theirs.playback
+            _appearance.value = theirs.appearance
+        }
         _session.value = session
-    }
-
-    fun updateSettings(change: (PlaybackSettings) -> PlaybackSettings) {
-        val next = change(_settings.value)
-        prefs.edit().putString(KEY_SETTINGS, AurralJson.encodeToString(PlaybackSettings.serializer(), next)).apply()
-        _settings.value = next
     }
 
     private companion object {
         const val KEY_SESSION = "session"
-        const val KEY_SETTINGS = "settings"
-        const val KEY_APPEARANCE = "appearance"
-        const val KEY_AUTOPLAY = "autoplay"
+        const val KEY_USERS = "users"
         const val KEY_ADDRESS = "lastAddress"
-        const val KEY_LIBRARY_FILTERS = "libraryFilters"
         const val KEY_ACCOUNTS = "accounts"
         const val KEY_DEVICE_TAG = "deviceTag"
         const val KEY_HELD_PLAYS = "heldPlays"
+
+        /** In place of a user's key: settings for whoever signs in next. */
+        const val NEXT_USER = ""
+
+        // Where settings were before each user had their own.
+        const val KEY_SETTINGS = "settings"
+        const val KEY_APPEARANCE = "appearance"
+        const val KEY_AUTOPLAY = "autoplay"
+        const val KEY_LIBRARY_FILTERS = "libraryFilters"
+        const val KEY_LOOKS = "looks"
+        val OLD_KEYS = listOf(KEY_SETTINGS, KEY_APPEARANCE, KEY_AUTOPLAY, KEY_LIBRARY_FILTERS, KEY_LOOKS)
     }
 }

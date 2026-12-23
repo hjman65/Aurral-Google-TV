@@ -49,7 +49,7 @@ Aurral TV plays your Aurral Library, flows and playlists on the TV, all from the
 - **Keeps going offline for a while**: the playing song and the next few are kept on the TV, so a server or Wi-Fi drop doesn't stop the music. Plays are saved and sent once the server is back.
 - **Phone control**: Pocket and Aurral's web player can play to the TV and run its queue.
 - **Your look**: dark or light mode, any primary color, backgrounds such as the playing cover blurred, and a wavy or standard progress bar, in **Settings → Appearance**. **Settings → Idle screen** sets when Now Playing dims, how far, and how much the cover drifts.
-- **Several users and servers**, switched without signing out.
+- **Several users and servers**, switched without signing out. Each keeps their own settings.
 - **Background playback** with the remote's media keys, the TV's media controls and Google Assistant.
 - **Scrobbling** to ListenBrainz or Koito. A song counts after half its length or 4 minutes, like Pocket.
 - **Updates** from inside the app.
