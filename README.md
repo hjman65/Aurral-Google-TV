@@ -49,7 +49,7 @@ Aurral TV plays your Aurral Library, flows and playlists on the TV, all from the
 - **Home**: continue the queue from any device, Your Radio, Shuffle Library, recent albums, Made for you, flows, playlists and recommendations.
 - **Library**: albums, artists, songs, playlists and genres, with filters (favorites, status), sorting and an A to Z strip for long lists.
 - **Albums and artists**: play, shuffle, radio and favorite; file types and bitrates; download missing songs. For music you don't have yet: discographies, previews, similar artists and requests.
-- **Voice search**: choose the microphone in Search and say a song, album or artist, or "play Kid A by Radiohead" to start it straight away.
+- **Voice search**: choose the microphone in Search and say a song, album or artist, or "play Kid A by Radiohead" to start it straight away. The first time, the TV asks to let Aurral TV use the microphone.
 - **Playlists**: make, rename, reorder and delete them on the TV, and add songs or whole albums from the hold-OK menu.
 - **Search** as you type, your Library first. **Discover** flows and playlists to play or save.
 - **Now Playing**: queue you can reorder, synced lyrics, an idle screen, and the song's real format (such as FLAC 24/96). If the server drops out, the music waits and picks up where it left off.

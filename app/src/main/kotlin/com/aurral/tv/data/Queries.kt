@@ -4,6 +4,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -22,6 +23,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import androidx.lifecycle.repeatOnLifecycle
 
 /**
  * Results kept for the whole session, so going back to a screen shows it at
@@ -45,6 +48,16 @@ class QueryCache {
         paged.keys.removeAll { it.toString().startsWith(prefix) }
     }
 
+    /**
+     * Forgets what was read of [serverUrl]'s Library, after songs or albums
+     * came into it. Paged lists are kept, so a screen comes back where it was,
+     * but read again the next time one shows.
+     */
+    fun libraryChanged(serverUrl: String) {
+        entries.keys.removeAll { key -> LIBRARY_KEYS.any { key.toString().startsWith("$serverUrl|$it") } }
+        for ((key, list) in paged) if (LIBRARY_KEYS.any { key.toString().startsWith("$serverUrl|$it") }) list.stale = true
+    }
+
     @Suppress("UNCHECKED_CAST")
     fun <T> paged(key: Any, create: () -> Paged<T>): Paged<T> = paged.getOrPut(key, create) as Paged<T>
 
@@ -53,6 +66,11 @@ class QueryCache {
         paged.clear()
     }
 }
+
+/** Query keys whose answers change when songs or albums come into the Library. */
+private val LIBRARY_KEYS = listOf("library/", "albums/", "album/", "artist/lib/")
+
+private fun dependsOnLibrary(key: String) = LIBRARY_KEYS.any { key.startsWith(it) }
 
 /** One read's state as a screen sees it. */
 @Stable
@@ -81,9 +99,14 @@ fun <T> query(key: String, staleMs: Long = 60_000, fetch: suspend (AurralApi) ->
     val fullKey = "${api.serverUrl}|$key"
     val cached = remember(fullKey) { app.cache.get<T>(fullKey) }
     val state = remember(fullKey) { Query(cached?.first) }
-    LaunchedEffect(fullKey, state.version) {
+    // A screen showing the Library reads it again when new songs come in.
+    val changes by app.libraryChanges.collectAsState()
+    val libraryRev = if (dependsOnLibrary(key)) changes else 0
+    val readAt = remember(fullKey) { intArrayOf(libraryRev) }
+    LaunchedEffect(fullKey, state.version, libraryRev) {
         val fresh = cached != null && SystemClock.elapsedRealtime() - cached.second < staleMs
-        if (state.version == 0 && fresh) return@LaunchedEffect
+        if (state.version == 0 && fresh && readAt[0] == libraryRev) return@LaunchedEffect
+        readAt[0] = libraryRev
         state.loading = state.data == null
         try {
             val value = fetch(api)
@@ -125,6 +148,50 @@ class Paged<T>(
         private set
     private var page = 0
     private var job: Job? = null
+
+    /** Set when the Library has changed since this list was read; it is read again when it next shows. */
+    var stale = false
+
+    /**
+     * Reads again as many pages as are loaded now and swaps them in at once,
+     * so the list keeps its length and the focus its place while new songs
+     * and albums appear in it.
+     */
+    fun reload(scope: CoroutineScope) {
+        stale = false
+        if (loading) {
+            // After the page being read, so the two don't mix.
+            stale = true
+            return
+        }
+        val pages = page.coerceIn(1, 10)
+        loading = true
+        job = scope.launch {
+            try {
+                val results = coroutineScope { (1..pages).map { async { fetch(it) } }.awaitAll() }
+                val fresh = HashSet<Any>()
+                val next = results.flatMap { result -> if (keyOf == null) result.items else result.items.filter { fresh.add(keyOf.invoke(it)) } }
+                seen.clear()
+                seen.addAll(fresh)
+                if (next != items.toList()) {
+                    items.clear()
+                    items.addAll(next)
+                }
+                page = pages
+                hasMore = results.last().hasMore && results.last().items.isNotEmpty()
+                total = results.last().total ?: total
+                error = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The list as it was stays; the next change tries again.
+                Log.e("Aurral", "Reading a list again failed", e)
+                stale = true
+            } finally {
+                loading = false
+            }
+        }
+    }
 
     val isEmptyAndDone: Boolean get() = items.isEmpty() && !hasMore && !loading
 
@@ -170,6 +237,8 @@ class Paged<T>(
             } finally {
                 loading = false
             }
+            // The Library changed while that page was read.
+            if (stale && error == null) reload(scope)
         }
     }
 }
@@ -182,7 +251,13 @@ fun <T> paged(key: String, keyOf: ((T) -> Any)? = null, fetch: suspend (AurralAp
     val list = remember("${api.serverUrl}|$key") {
         app.cache.paged("${api.serverUrl}|$key") { Paged(keyOf) { page -> fetch(api, page) } }
     }
-    LaunchedEffect(list) { if (list.items.isEmpty()) list.loadMore(app.scope) }
+    val changes by app.libraryChanges.collectAsState()
+    LaunchedEffect(list, changes) {
+        when {
+            list.items.isEmpty() && !list.loading -> { list.stale = false; list.loadMore(app.scope) }
+            list.stale -> list.reload(app.scope)
+        }
+    }
     return list
 }
 
@@ -195,4 +270,47 @@ fun Throwable.friendly(): String = when (this) {
         else -> message
     }
     else -> "Something went wrong (${this::class.simpleName}${message?.let { ": $it" } ?: ""})."
+}
+
+/**
+ * Looks every little while, while the app is on screen, for songs or albums
+ * that came into the Library, such as downloads finishing, and has the screens
+ * that show it read it again, so new ones turn up in Recently added and the
+ * Library without leaving and coming back.
+ */
+@Composable
+fun WatchLibrary() {
+    val app = LocalApp.current
+    val api = LocalApi.current
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(api, lifecycle) {
+        var last: String? = null
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                val mark = try {
+                    libraryMark(api)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+                if (mark != null) {
+                    if (last != null && mark != last) app.libraryChanged()
+                    last = mark
+                }
+                delay(LIBRARY_CHECK_MS)
+            }
+        }
+    }
+}
+
+private const val LIBRARY_CHECK_MS = 15_000L
+
+/** What changes when a song finishes downloading or an album is added: counts and the newest of each. */
+private suspend fun libraryMark(api: AurralApi): String = coroutineScope {
+    val tracks = async { api.library("tracks", pageSize = 1, sort = "newest", direction = "asc", availableOnly = true) }
+    val albums = async { api.library("albums", pageSize = 1, sort = "newest", direction = "asc") }
+    val t = tracks.await()
+    val a = albums.await()
+    "${t.total}|${t.tracks.firstOrNull()?.id}|${a.total}|${a.albums.firstOrNull()?.id}|${a.albums.firstOrNull()?.trackCount}"
 }

@@ -152,6 +152,7 @@ fun AppRoot(player: PlayerController, nowPlayingRequests: Int) {
                             request?.let(actions::playSpoken)
                             app.voiceRequest.value = null
                         }
+                        com.aurral.tv.data.WatchLibrary()
                         AppShell(nav, player)
                     }
                 }

@@ -61,6 +61,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.withFrameMillis
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -241,7 +245,8 @@ fun NowPlayingScreen() {
         if (panel != Panel.None) shown = panel
         Box(Modifier.fillMaxSize().padding(horizontal = 64.dp, vertical = 40.dp)) {
             Box(Modifier.fillMaxSize().padding(end = if (panel != Panel.None) PanelWidth + PanelGap else 0.dp)) {
-                Player(track, panel, lyricsFocus, queueFocus, playFocus, onPanel = { panel = it })
+                // Under the idle cover the bar keeps still, since nothing there can be seen.
+                CompositionLocalProvider(LocalCovered provides idle) { Player(track, panel, lyricsFocus, queueFocus, playFocus, onPanel = { panel = it }) }
                 // In the space beside the cover, or on the cover when a panel leaves no other.
                 AnimatedVisibility(
                     rememberServerLost(),
@@ -655,18 +660,54 @@ private fun SeekBar() {
     val fill by animateColorAsState(if (focused) AurralColors.BrandStrong else AurralColors.Brand, label = "seek")
     val rest by animateColorAsState(if (focused) AurralColors.Tertiary else AurralColors.Text.copy(alpha = 0.16f), label = "rest")
     val fraction = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
-    val moving = player.isPlaying && !player.isBuffering
-    // The position arrives twice a second; the bar glides between readings,
-    // and jumps straight to a seek or a new song.
-    val progress = remember { Animatable(fraction) }
-    LaunchedEffect(fraction, moving) {
-        if (abs(fraction - progress.value) > 0.04f) progress.snapTo(fraction)
-        else progress.animateTo(fraction, tween(if (moving) 500 else 250, easing = LinearEasing))
+    // Under the idle cover nothing here is seen, so nothing here moves.
+    val covered = LocalCovered.current
+    val moving = player.isPlaying && !player.isBuffering && !covered
+    // While the song plays, the bar follows the clock from the last reading
+    // of the player, and later readings nudge it back on course instead of
+    // making it stop and start. A seek or a new song moves it straight there.
+    // It is redrawn only when it has moved a whole pixel: a 4K screen redrawn
+    // every frame for a bar that moves a few pixels a second kept the TV too
+    // busy to answer the remote.
+    val progress = remember { mutableFloatStateOf(fraction) }
+    val barWidth = remember { floatArrayOf(0f) }
+    LaunchedEffect(player.current?.key, player.jumps, moving, duration) {
+        if (duration <= 0) {
+            progress.floatValue = 0f
+            return@LaunchedEffect
+        }
+        if (covered) return@LaunchedEffect
+        if (!moving) {
+            while (true) {
+                progress.floatValue = (player.position().toFloat() / duration).coerceIn(0f, 1f)
+                delay(250)
+            }
+        }
+        var anchor = player.position().toFloat()
+        var anchorAt = withFrameMillis { it }
+        var readAt = anchorAt
+        while (true) {
+            withFrameMillis { now ->
+                var estimate = anchor + (now - anchorAt)
+                if (now - readAt >= 250) {
+                    readAt = now
+                    val actual = player.position().toFloat()
+                    val off = actual - estimate
+                    // Far off is a jump; a little off is eased away over the next readings.
+                    estimate = if (abs(off) > 1_500f) actual else estimate + off * 0.2f
+                    anchor = estimate
+                    anchorAt = now
+                }
+                val next = (estimate / duration).coerceIn(0f, 1f)
+                val width = barWidth[0]
+                if (width <= 0f || abs(next - progress.floatValue) * width >= 1f) progress.floatValue = next
+            }
+        }
     }
     val wave by animateFloatAsState(if (moving && wavy) 1f else 0f, tween(600), label = "wave")
     val thick by animateFloatAsState(if (focused) 1f else 0f, tween(200), label = "focus")
-    // A flat bar has nothing to ripple, and so nothing to redraw every frame.
-    val phase = if (!wavy) null else rememberInfiniteTransition(label = "ripple").animateFloat(
+    // A flat bar has nothing to ripple, and so nothing to redraw every frame; nor one under the idle cover.
+    val phase = if (!wavy || covered) null else rememberInfiniteTransition(label = "ripple").animateFloat(
         0f, 1f, infiniteRepeatable(tween(2600, easing = LinearEasing)), label = "phase",
     )
 
@@ -696,7 +737,7 @@ private fun SeekBar() {
                 .focusable(interactionSource = interaction),
         ) {
             val mid = size.height / 2
-            val end = size.width * progress.value
+            val end = size.width * progress.floatValue
             val line = (3.dp + 1.dp * thick).toPx()
             val gap = 6.dp.toPx()
             // What's left to play: a flat line.
@@ -707,21 +748,26 @@ private fun SeekBar() {
             val played = if (wavy) line + 0.5.dp.toPx() else line
             // Short of the thumb's middle by its own round tip, which would poke out the other side.
             val stop = end - played / 2
-            if (stop > 0f) {
+            barWidth[0] = size.width
+            val height = 3.5.dp.toPx() * wave
+            if (stop > 0f && height < 0.5f) {
+                // Lying flat: one line.
+                drawLine(fill, Offset(0f, mid), Offset(stop, mid), strokeWidth = played, cap = StrokeCap.Round)
+            } else if (stop > 0f) {
+                // Drawn as joined straight lines, which the TV's graphics chip draws
+                // cheaply; a stroked path was worked out on the processor every frame.
                 val length = 64.dp.toPx()
-                val height = 3.5.dp.toPx() * wave
                 val shift = phase?.value ?: 0f
-                val path = Path()
-                val step = 3.dp.toPx()
+                val step = 4.dp.toPx()
+                val points = ArrayList<Offset>((stop / step).toInt() + 2)
                 var x = 0f
                 while (true) {
                     val ease = minOf(1f, x / length, (stop - x) / (length / 2)).coerceAtLeast(0f)
-                    val y = mid + sin((x / length - shift) * 2f * PI.toFloat()) * height * ease
-                    if (x == 0f) path.moveTo(x, y) else path.lineTo(x, y)
+                    points.add(Offset(x, mid + sin((x / length - shift) * 2f * PI.toFloat()) * height * ease))
                     if (x >= stop) break
                     x = minOf(x + step, stop)
                 }
-                drawPath(path, fill, style = Stroke(width = played, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawPoints(points, PointMode.Polygon, fill, strokeWidth = played, cap = StrokeCap.Round)
             }
             // The thumb: a short upright bar, taller when focused.
             val thumbHeight = (11.dp + 4.dp * thick).toPx()
@@ -1195,3 +1241,6 @@ private fun ControlRow(transport: @Composable () -> Unit, extras: (@Composable (
         }
     }
 }
+
+/** Set while the idle cover hides the player, so what's under it can keep still. */
+private val LocalCovered = androidx.compose.runtime.compositionLocalOf { false }

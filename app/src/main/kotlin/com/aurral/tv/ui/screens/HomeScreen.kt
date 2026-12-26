@@ -47,6 +47,9 @@ import com.aurral.tv.ui.components.LocalFocusMemory
 import com.aurral.tv.ui.components.MediaCard
 import com.aurral.tv.ui.components.ScreenPadding
 import com.aurral.tv.ui.components.Shelf
+import com.aurral.tv.ui.components.SectionAtTopScrolling
+import com.aurral.tv.ui.components.wholeSection
+import com.aurral.tv.ui.components.coverAboveSection
 import com.aurral.tv.ui.nav.Route
 import com.aurral.tv.ui.rememberActions
 
@@ -105,26 +108,27 @@ fun HomeScreen() {
         else -> "Good evening"
     }
 
-    LazyColumn(
-        state = rememberLazyListState(),
-        modifier = Modifier.fillMaxSize(),
+    val listState = rememberLazyListState()
+    SectionAtTopScrolling { LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize().coverAboveSection(listState),
         // Tight enough that the first row of albums shows its titles and artists without scrolling.
-        contentPadding = PaddingValues(top = TitleTop, bottom = 48.dp),
+        contentPadding = PaddingValues(top = TitleTop, bottom = 240.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        item("greeting") {
+        val greetingRow: @Composable () -> Unit = {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = ScreenPadding),
                 horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
             ) {
                 Text(
-                    session.user?.username?.let { "$greeting, $it" } ?: greeting,
+                    session.user?.username?.takeUnless { HideIdentity }?.let { "$greeting, $it" } ?: greeting,
                     style = MaterialTheme.typography.headlineSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
                 )
-                Text(
+                if (!HideIdentity) Text(
                     session.serverUrl.removePrefix("http://").removePrefix("https://"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = AurralColors.Subtle,
@@ -134,8 +138,8 @@ fun HomeScreen() {
             }
         }
 
-        if (problem != null) {
-            item("problem") {
+        val problemRow: (@Composable () -> Unit)? = if (problem == null) null else {
+            {
                 Text(
                     "Can't reach your server, so this may be out of date. Trying again…",
                     style = MaterialTheme.typography.titleSmall,
@@ -146,7 +150,9 @@ fun HomeScreen() {
             }
         }
 
-        item("start") {
+        item("start") { Column(Modifier.wholeSection(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            greetingRow()
+            problemRow?.invoke()
             Shelf("Start listening") {
                 val queue = savedQueue.data
                 if (queue != null && queue.tracks.isNotEmpty() && !player.hasQueue) {
@@ -199,14 +205,14 @@ fun HomeScreen() {
                     )
                 }
             }
-        }
+        } }
 
         albumShelf("played", "Recently played", played.data)
 
         val yours = playlists.data
         if (yours != null && (yours.flows.isNotEmpty() || yours.staticPlaylists.isNotEmpty())) {
             item("yours") {
-                Shelf("Your playlists") {
+                Shelf("Your playlists", Modifier.wholeSection()) {
                     items(yours.flows, key = { "f:${it.id}" }) { flow ->
                         MediaCard(
                             title = flow.name,
@@ -257,7 +263,7 @@ fun HomeScreen() {
                 )
             }
         }
-    }
+    } }
 }
 
 /** In place of Home when nothing could be loaded: what's wrong, and what to do about it. */
@@ -291,7 +297,7 @@ private fun ServerProblem(error: Throwable, serverUrl: String, onRetry: () -> Un
 private fun androidx.compose.foundation.lazy.LazyListScope.recommendedShelf(recommended: List<DiscoverArtist>) {
     if (recommended.isEmpty()) return
     item("recommended") {
-        Shelf("Recommended for you") {
+        Shelf("Recommended for you", Modifier.wholeSection()) {
             items(recommended, key = { it.id!! }) { artist ->
                 CatalogArtistCard(
                     mbid = artist.id!!,
@@ -308,7 +314,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.recommendedShelf(reco
 private fun androidx.compose.foundation.lazy.LazyListScope.popularShelf(popular: List<DiscoverArtist>) {
     if (popular.isEmpty()) return
     item("popular") {
-        Shelf("Popular now") {
+        Shelf("Popular now", Modifier.wholeSection()) {
             items(popular, key = { it.id!! }) { artist ->
                 CatalogArtistCard(artist.id!!, artist.name, artist.image ?: artist.imageUrl, null, "pop:${artist.id}")
             }
@@ -319,7 +325,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.popularShelf(popular:
 private fun androidx.compose.foundation.lazy.LazyListScope.albumShelf(key: String, title: String, albums: List<LibAlbum>?) {
     if (albums.isNullOrEmpty()) return
     item(key) {
-        Shelf(title) {
+        Shelf(title, Modifier.wholeSection()) {
             items(albums, key = { it.id }) { album -> AlbumCard(album, "$key:${album.id}") }
         }
     }
@@ -332,7 +338,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.playlistShelf(
 ) {
     if (playlists.isNullOrEmpty()) return
     item(key) {
-        Shelf(title) {
+        Shelf(title, Modifier.wholeSection()) {
             items(playlists, key = { "${it.provider}:${it.id}" }) { playlist ->
                 BrowsePlaylistCard(playlist, "$key:${playlist.provider}:${playlist.id}")
             }
@@ -369,3 +375,6 @@ private suspend fun shuffledLibrary(
     val others = (2..pages).shuffled().take(2).flatMap { page(it).toTracks() }
     return (first.toTracks() + others).filter { it.isPlayable }
 }
+
+/** Temporary, for screenshots: hides the user's name and server address on Home and in Settings. Set back to false to show them. */
+internal const val HideIdentity = false

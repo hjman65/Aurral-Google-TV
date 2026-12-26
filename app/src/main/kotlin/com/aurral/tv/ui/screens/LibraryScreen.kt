@@ -47,6 +47,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
@@ -71,6 +73,7 @@ import com.aurral.tv.ui.components.LocalMenuEntryFocus
 import com.aurral.tv.ui.components.ActionButton
 import com.aurral.tv.ui.components.AlphabetStrip
 import com.aurral.tv.ui.components.motionIn
+import com.aurral.tv.ui.components.fadeTopEdge
 import com.aurral.tv.ui.components.EmptyView
 import com.aurral.tv.ui.components.ErrorView
 import com.aurral.tv.ui.components.Loading
@@ -158,9 +161,15 @@ fun LibraryScreen() {
     val menuEntry = LocalMenuEntryFocus.current
     val hasButtons = tabs[tab] in listOf("Albums", "Artists", "Songs")
 
-    // The title and tabs are kept close together and near the top, to leave the room to the list.
+    // The title and tabs are kept close together and near the top, to leave the room to the list,
+    // and fold away with the filters once the list scrolls.
+    val chrome = remember { LibraryChrome() }
+    androidx.compose.runtime.CompositionLocalProvider(LocalLibraryChrome provides chrome) {
     Column(Modifier.fillMaxSize().padding(top = TitleTop)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = ScreenPadding), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.libraryChrome("header").fillMaxWidth().padding(start = ScreenPadding, end = ScreenPadding, bottom = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             ScreenTitle("Library")
             TabRow(selectedTabIndex = tab, modifier = Modifier.focusRestorer()) {
                 tabs.forEachIndexed { index, label ->
@@ -180,7 +189,6 @@ fun LibraryScreen() {
                 }
             }
         }
-        Spacer(Modifier.height(6.dp))
         // A tab's content slides in from the side the remote moved towards.
         var lastTab by remember { mutableIntStateOf(tab) }
         val direction = remember(tab) { if (tab < lastTab) -1 else 1 }
@@ -191,7 +199,8 @@ fun LibraryScreen() {
                 "Albums" -> FilterBar(albums, first = firstFilter)
                 "Artists" -> FilterBar(artists, first = firstFilter)
             }
-            Box(Modifier.fillMaxSize()) {
+            // Covers fade out at the top edge rather than stop at a hard line.
+            Box(Modifier.fillMaxSize().fadeTopEdge({ chrome.scrolled }, 28.dp)) {
                 when (tabs[tab]) {
                     "Albums" -> AlbumGrid(albums.filter)
                     "Artists" -> ArtistGrid(artists.filter)
@@ -201,6 +210,7 @@ fun LibraryScreen() {
                 }
             }
         }
+    }
     }
 }
 
@@ -216,7 +226,7 @@ private fun FilterBar(
     val menu = LocalMenu.current
     val all = "All ${state.noun}"
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = ScreenPadding),
+        Modifier.libraryChrome("filters:${state.noun}").fillMaxWidth().padding(horizontal = ScreenPadding),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
         before()
@@ -354,6 +364,7 @@ private fun AlbumGrid(filter: ListFilter, genre: String? = null) {
     }
     val state = rememberLazyGridState()
     LoadMoreWhenNear(list) { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+    ReportScrolled(state)
     PagedState(list, if (filter.isDefault) "No albums yet" else "No albums match") {
         WithAlphabet(
             list,
@@ -388,6 +399,7 @@ private fun ArtistGrid(filter: ListFilter) {
     }
     val state = rememberLazyGridState()
     LoadMoreWhenNear(list) { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+    ReportScrolled(state)
     PagedState(list, if (filter.isDefault) "No artists yet" else "No artists match") {
         WithAlphabet(list, filter.sort, nameOf = { it.name.orEmpty() }, scrollTo = { state.scrollToItem(it) }) { letters ->
             LazyVerticalGrid(
@@ -421,6 +433,7 @@ private fun SongList(songs: FilterState, first: FocusRequester) {
     }
     val state = rememberLazyListState()
     LoadMoreWhenNear(list) { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+    ReportScrolled(state)
     Column {
         // One line for everything, to leave the room to the songs. With nothing to play the
         // buttons only dim, so the line keeps still while a new filter loads.
@@ -491,12 +504,15 @@ private fun GenreGrid() {
         api.library("genres", pageSize = 100).genres.sortedByDescending { it.tracks }
     }
     val data = genres.data
+    val state = rememberLazyGridState()
+    ReportScrolled(state)
     when {
         data == null && genres.error != null -> ErrorView(genres.error!!, genres::refresh)
         data == null -> Loading()
         data.isEmpty() -> EmptyView("No genres yet", "Genres come from your files' tags.")
         else -> LazyVerticalGrid(
             columns = GridCells.Adaptive(240.dp),
+            state = state,
             contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 12.dp, bottom = 48.dp),
             horizontalArrangement = Arrangement.spacedBy(20.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
@@ -534,3 +550,57 @@ fun GenreScreen(route: Route.Genre) {
         AlbumGrid(ListFilter(favorites = false, status = statuses[0], sort = sorts[0]), genre = route.name)
     }
 }
+
+/**
+ * The Library's title, tabs and filters, which fold away once the list under
+ * them scrolls, to leave the screen to the covers, and come back at the top of
+ * the list or when focus goes up to them.
+ */
+@androidx.compose.runtime.Stable
+internal class LibraryChrome {
+    var scrolled by mutableStateOf(false)
+    internal val focused = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
+    val hidden get() = scrolled && focused.values.none { it }
+}
+
+internal val LocalLibraryChrome = androidx.compose.runtime.staticCompositionLocalOf<LibraryChrome?> { null }
+
+/** A piece of the Library's top area, named [part], folding away with the others. */
+@Composable
+private fun Modifier.libraryChrome(part: String): Modifier {
+    val chrome = LocalLibraryChrome.current ?: return this
+    val shown by androidx.compose.animation.core.animateFloatAsState(
+        if (chrome.hidden) 0f else 1f,
+        androidx.compose.animation.core.tween(com.aurral.tv.ui.components.MotionMs),
+        label = "library chrome",
+    )
+    androidx.compose.runtime.DisposableEffect(part) { onDispose { chrome.focused.remove(part) } }
+    return this
+        .onFocusChanged { chrome.focused[part] = it.hasFocus }
+        .clipToBounds()
+        .fold { shown }
+}
+
+/** Shrinks to [shown] of its height, sliding up out of the space it gives back. */
+private fun Modifier.fold(shown: () -> Float) = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    val fraction = shown()
+    val height = (placeable.height * fraction).toInt()
+    layout(placeable.width, height) {
+        placeable.placeWithLayer(0, height - placeable.height) { alpha = fraction }
+    }
+}
+
+/** Tells the Library's top area whether this tab's list is scrolled away from its top. */
+@Composable
+private fun ReportScrolled(scrolled: () -> Boolean) {
+    val chrome = LocalLibraryChrome.current ?: return
+    LaunchedEffect(chrome) { snapshotFlow(scrolled).collect { chrome.scrolled = it } }
+    androidx.compose.runtime.DisposableEffect(chrome) { onDispose { chrome.scrolled = false } }
+}
+
+@Composable
+internal fun ReportScrolled(state: androidx.compose.foundation.lazy.grid.LazyGridState) = ReportScrolled { state.canScrollBackward }
+
+@Composable
+private fun ReportScrolled(state: androidx.compose.foundation.lazy.LazyListState) = ReportScrolled { state.canScrollBackward }

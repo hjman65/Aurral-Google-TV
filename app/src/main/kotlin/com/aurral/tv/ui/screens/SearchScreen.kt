@@ -50,8 +50,8 @@ import com.aurral.tv.ui.components.EmptyView
 import com.aurral.tv.ui.components.Loading
 import com.aurral.tv.ui.components.MediaCard
 import com.aurral.tv.ui.components.ScreenPadding
-import com.aurral.tv.ui.components.SectionTitle
 import com.aurral.tv.ui.components.Shelf
+import com.aurral.tv.ui.components.UnderHeading
 import com.aurral.tv.ui.components.TextInput
 import com.aurral.tv.ui.components.TrackRow
 import com.aurral.tv.ui.components.rememberVoiceInput
@@ -177,7 +177,7 @@ fun SearchScreen() {
         }
     }
     // "Play …" plays it; anything else is searched for.
-    val speak = rememberVoiceInput("Say a song, album or artist, or “play” and its name") { said ->
+    val speak = rememberVoiceInput { said ->
         val request = VoiceRequest.parse(said)
         if (request != null) app.voiceRequest.value = request else text.value = said
     }
@@ -207,13 +207,13 @@ fun SearchScreen() {
         item("field") {
             Row(Modifier.fillMaxWidth().padding(horizontal = ScreenPadding), verticalAlignment = Alignment.CenterVertically) {
                 if (speak != null) {
-                    ActionButton(null, Icons.Mic, speak, Modifier.focusRequester(mic), emphasized = true, focusKey = "search:mic")
+                    ActionButton(null, Icons.Mic, speak::press, Modifier.focusRequester(mic), emphasized = true, focusKey = "search:mic")
                     Spacer(Modifier.width(16.dp))
                 }
                 TextInput(
-                    value = text.value,
+                    value = if (speak?.listening == true) speak.heard else text.value,
                     onValueChange = { text.value = it },
-                    placeholder = "Songs, albums, artists, playlists",
+                    placeholder = if (speak?.listening == true) "Listening… say a song, album or artist, or “play” and its name" else "Songs, albums, artists, playlists",
                     imeAction = ImeAction.Search,
                     focusRequester = field,
                     leading = Icons.Search,
@@ -236,9 +236,8 @@ fun SearchScreen() {
         }
 
         if (libraryTracks.isNotEmpty()) {
-            item("songs-title") { SectionTitle("Songs in your Library", Modifier.padding(horizontal = ScreenPadding)) }
-            itemsIndexed(libraryTracks.take(8), key = { _, t -> "s:${t.key}" }, contentType = { _, _ -> "song" }) { index, track ->
-                Box(Modifier.padding(start = ScreenPadding - 14.dp, end = ScreenPadding)) {
+            itemsIndexed(libraryTracks.take(8), key = { _, t -> "s:${t.key}" }, contentType = { i, _ -> if (i == 0) "song-first" else "song" }) { index, track ->
+                UnderHeading(if (index == 0) "Songs in your Library" else null) { Box(Modifier.padding(start = ScreenPadding - 14.dp, end = ScreenPadding)) {
                     TrackRow(
                         track,
                         onClick = { actions.play(libraryTracks, index) },
@@ -246,7 +245,7 @@ fun SearchScreen() {
                         showAlbum = true,
                         focusKey = "search:song:${track.key}",
                     )
-                }
+                } }
             }
         }
         if (ownedArtists.isNotEmpty() || newArtists.isNotEmpty()) {
@@ -317,11 +316,8 @@ fun SearchScreen() {
             }
         }
         if (newTracks.isNotEmpty()) {
-            item("catsongs-title") {
-                SectionTitle("More songs", Modifier.padding(horizontal = ScreenPadding))
-            }
-            itemsIndexed(newTracks.take(8), key = { _, t -> "c:${t.key}" }, contentType = { _, _ -> "song" }) { _, track ->
-                Box(Modifier.padding(start = ScreenPadding - 14.dp, end = ScreenPadding)) {
+            itemsIndexed(newTracks.take(8), key = { _, t -> "c:${t.key}" }, contentType = { i, _ -> if (i == 0) "song-first" else "song" }) { index, track ->
+                UnderHeading(if (index == 0) "More songs" else null) { Box(Modifier.padding(start = ScreenPadding - 14.dp, end = ScreenPadding)) {
                     TrackRow(
                         track,
                         onClick = { actions.trackMenu(track) },
@@ -330,7 +326,7 @@ fun SearchScreen() {
                         focusKey = "search:catsong:${track.key}",
                         status = "Not in Library",
                     )
-                }
+                } }
             }
         }
         if (r?.catalogUnavailable == true) {

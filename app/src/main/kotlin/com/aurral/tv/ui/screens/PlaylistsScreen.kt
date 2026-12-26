@@ -40,6 +40,9 @@ import com.aurral.tv.ui.components.MediaCard
 import com.aurral.tv.ui.components.MenuItem
 import com.aurral.tv.ui.components.ScreenPadding
 import com.aurral.tv.ui.components.StillWhenVisibleScrolling
+import com.aurral.tv.ui.components.SectionAtTopScrolling
+import com.aurral.tv.ui.components.wholeSection
+import com.aurral.tv.ui.components.coverAboveSection
 import com.aurral.tv.ui.components.Shelf
 import com.aurral.tv.ui.nav.Route
 import com.aurral.tv.ui.rememberActions
@@ -65,13 +68,14 @@ fun DiscoverScreen() {
         return if (error != null && !browse.loading && !mine.loading) ErrorView(error, { mine.refresh(); browse.refresh() }) else Loading()
     }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = TitleTop, bottom = 48.dp)) {
-        item("title") {
-            ScreenTitle("Discover", Modifier.padding(bottom = 6.dp))
-        }
+    // The page title rides with the first shelf, so it stays on screen there.
+    val title: @Composable () -> Unit = { ScreenTitle("Discover", Modifier.padding(bottom = 6.dp)) }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    SectionAtTopScrolling { LazyColumn(Modifier.fillMaxSize().coverAboveSection(listState), state = listState, contentPadding = PaddingValues(top = TitleTop, bottom = 240.dp)) {
+        if (flows.isEmpty() && categories.isEmpty()) item("title") { title() }
         if (flows.isNotEmpty()) {
             item("flows") {
-                Shelf("Flows") {
+                Shelf("Flows", Modifier.wholeSection(), above = title) {
                     items(flows, key = { it.id }) { flow ->
                         val stats = status?.flowStats?.get(flow.id)
                         MediaCard(
@@ -100,7 +104,7 @@ fun DiscoverScreen() {
         }
         categories.forEachIndexed { index, category ->
             item("cat:${category.id}") {
-                Shelf(category.name) {
+                Shelf(category.name, Modifier.wholeSection(), above = title.takeIf { flows.isEmpty() && index == 0 }) {
                     items(category.playlists, key = { "${it.provider}:${it.id}" }) {
                         BrowsePlaylistCard(
                             it,
@@ -111,7 +115,7 @@ fun DiscoverScreen() {
                 }
             }
         }
-    }
+    } }
 }
 
 /** The playlists the user keeps and adds songs to, as the Library's Playlists tab. Flows are on Discover. */
@@ -124,8 +128,11 @@ internal fun PlaylistGrid() {
     val playlists = status.staticPlaylists
     val actions = rememberActions()
     RefreshOnPlaylistChange(mine)
+    val state = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    ReportScrolled(state)
     LazyVerticalGrid(
         columns = GridCells.Adaptive(170.dp),
+        state = state,
         contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 12.dp, bottom = 48.dp),
         horizontalArrangement = Arrangement.spacedBy(24.dp),
         verticalArrangement = Arrangement.spacedBy(26.dp),

@@ -12,6 +12,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.BorderStroke
@@ -235,11 +238,13 @@ fun ActionCard(
  * the screen's focus memory, not the row, brings Back to the card last opened.
  */
 @Composable
-fun Shelf(title: String, modifier: Modifier = Modifier, content: LazyListScope.() -> Unit) {
+fun Shelf(title: String, modifier: Modifier = Modifier, above: (@Composable () -> Unit)? = null, content: LazyListScope.() -> Unit) {
     // Coming into a shelf from above or below lands on its first card, not on
     // whichever card happens to sit nearest; coming back lands where you were.
     val first = remember { FocusRequester() }
-    Column(modifier.fillMaxWidth()) {
+    Column(modifier.fillMaxWidth().keepHeadingInView()) {
+        // Such as a page title that belongs with its first shelf.
+        above?.invoke()
         Text(
             title,
             style = MaterialTheme.typography.titleLarge,
@@ -256,6 +261,33 @@ fun Shelf(title: String, modifier: Modifier = Modifier, content: LazyListScope.(
         // On a page that keeps still while its buttons take focus, cards still scroll as usual.
         val rowScrolling = LocalRowScrolling.current
         if (rowScrolling != null) CompositionLocalProvider(LocalBringIntoViewSpec provides rowScrolling, content = row) else row()
+    }
+}
+
+/**
+ * Brings the whole of what this modifies on screen when focus comes into it, so
+ * a section's heading never sits cut off above the card or song in focus. It
+ * runs just after the list's own scrolling to the focused item.
+ */
+@Composable
+fun Modifier.keepHeadingInView(): Modifier {
+    val keep = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    return this
+        .bringIntoViewRequester(keep)
+        .onFocusChanged { if (it.hasFocus) scope.launch { delay(60); keep.bringIntoView() } }
+}
+
+/**
+ * The first row under a section's [title], kept together with it: focus on the
+ * row brings the title on screen too. Later rows pass null and show only [content].
+ */
+@Composable
+fun UnderHeading(title: String?, content: @Composable () -> Unit) {
+    if (title == null) return content()
+    Column(Modifier.fillMaxWidth().keepHeadingInView()) {
+        SectionTitle(title, Modifier.padding(horizontal = ScreenPadding))
+        content()
     }
 }
 

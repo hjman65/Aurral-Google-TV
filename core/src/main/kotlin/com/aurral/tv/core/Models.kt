@@ -628,6 +628,40 @@ data class ActivityItem(
     val inQueue: Boolean = false,
     val libraryAlbumId: String? = null,
     val albumId: String? = null,
+    /** Where an album's songs came from, in words, such as `slskd, Usenet`. */
+    val sourceSummary: String? = null,
+    /** What fetched an album, such as `slskd`. */
+    val actualDownloadSource: String? = null,
+    /** What fetched a song, such as `slskd` or `ytdlp`. */
+    val downloadSource: String? = null,
+    val downloadClient: String? = null,
+    /** Who made the request (`aurral`, `lidarr`), or for some rows what fetched it. */
+    val source: String? = null,
+) {
+    /** Where this was downloaded from, as the web app names it, or null when Aurral doesn't say. */
+    val sourceLabel: String?
+        get() {
+            sourceSummary?.takeIf { it.isNotBlank() }?.let { return it }
+            val key = listOf(actualDownloadSource, downloadSource, downloadClient)
+                .firstOrNull { !it.isNullOrBlank() && it != "unknown" }
+                // The requester alone says nothing of where, unless it is a downloader or Lidarr.
+                ?: source?.takeIf { it in DOWNLOAD_SOURCES || it == "lidarr" }
+                ?: return null
+            return DOWNLOAD_SOURCES[key] ?: if (key == "lidarr") "Lidarr" else key
+        }
+}
+
+/** Aurral's names for its downloaders. */
+private val DOWNLOAD_SOURCES = mapOf(
+    "slskd" to "slskd",
+    "usenet" to "Usenet",
+    "nzbget" to "NZBGet",
+    "sabnzbd" to "SABnzbd",
+    "tidarr" to "Tidarr",
+    "deemix" to "deemix",
+    "ytdlp" to "yt-dlp",
+    "qbittorrent" to "qBittorrent",
+    "share" to "Aurral share",
 )
 
 @Serializable

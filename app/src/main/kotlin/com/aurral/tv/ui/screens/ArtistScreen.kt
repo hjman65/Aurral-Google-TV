@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -45,9 +44,12 @@ import com.aurral.tv.ui.components.ErrorView
 import com.aurral.tv.ui.components.Loading
 import com.aurral.tv.ui.components.MediaCard
 import com.aurral.tv.ui.components.ScreenPadding
-import com.aurral.tv.ui.components.StillWhenVisibleScrolling
-import com.aurral.tv.ui.components.SectionTitle
+import com.aurral.tv.ui.components.SectionAtTopScrolling
+import com.aurral.tv.ui.components.wholeSection
+import com.aurral.tv.ui.components.coverAboveSection
 import com.aurral.tv.ui.components.Shelf
+import com.aurral.tv.ui.components.SectionTitle
+import androidx.compose.foundation.layout.Column
 import com.aurral.tv.ui.components.TrackRow
 import com.aurral.tv.ui.nav.Route
 import com.aurral.tv.ui.rememberActions
@@ -110,10 +112,11 @@ fun ArtistScreen(route: Route.Artist) {
 
     // The list reaches under the side menu's strip, so the banner can run to the
     // screen's edge; everything else keeps its place through the start padding.
-    StillWhenVisibleScrolling { LazyColumn(Modifier.fillMaxSize().underRail(), contentPadding = PaddingValues(start = RailWidth, bottom = 48.dp)) {
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    SectionAtTopScrolling { LazyColumn(Modifier.fillMaxSize().underRail().coverAboveSection(listState), state = listState, contentPadding = PaddingValues(start = RailWidth, bottom = 240.dp)) {
         item("header") {
             val artwork = lib?.artist?.coverUrl ?: mbid?.let { artistImagePath(it) }
-            Box {
+            Box(Modifier.wholeSection()) {
                 ArtistBanner(artwork, Modifier.matchParentSize().layout { measurable, constraints ->
                     // Back out over the list's start padding, to the screen's edge.
                     val rail = RailWidth.roundToPx()
@@ -163,7 +166,7 @@ fun ArtistScreen(route: Route.Artist) {
         for (kind in ReleaseKind.entries) {
             val list = owned[kind] ?: continue
             item("library:$kind") {
-                Shelf(ownedTitle(kind)) {
+                Shelf(ownedTitle(kind), Modifier.wholeSection()) {
                     items(list, key = { it.id }) { AlbumCard(it, "artist:album:${it.id}", showArtist = false, artistMbid = mbid) }
                 }
             }
@@ -171,16 +174,23 @@ fun ArtistScreen(route: Route.Artist) {
 
         val top = popular?.data.orEmpty().filter { it.isPlayable }.take(5)
         if (top.isNotEmpty()) {
-            item("popular-title") { SectionTitle("Popular", Modifier.padding(horizontal = ScreenPadding)) }
-            itemsIndexed(top, key = { _, track -> "popular:${track.key}" }) { index, track ->
-                Box(Modifier.padding(start = ScreenPadding - 14.dp, end = ScreenPadding)) {
-                    TrackRow(
-                        track,
-                        onClick = { actions.play(top, index) },
-                        onLongClick = { actions.trackMenu(track, top, index) },
-                        showAlbum = true,
-                        focusKey = "artist:popular:$index",
-                    )
+            // One section, so its heading stays on screen while focus goes down its songs.
+            item("popular") {
+                Column(Modifier.wholeSection()) {
+                    SectionTitle("Popular", Modifier.padding(horizontal = ScreenPadding))
+                    top.forEachIndexed { index, track ->
+                        androidx.compose.runtime.key(track.key) {
+                            Box(Modifier.padding(start = ScreenPadding - 14.dp, end = ScreenPadding)) {
+                                TrackRow(
+                                    track,
+                                    onClick = { actions.play(top, index) },
+                                    onLongClick = { actions.trackMenu(track, top, index) },
+                                    showAlbum = true,
+                                    focusKey = "artist:popular:$index",
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -193,7 +203,7 @@ fun ArtistScreen(route: Route.Artist) {
         val similarArtists = similar?.data.orEmpty()
         if (similarArtists.isNotEmpty()) {
             item("similar") {
-                Shelf("Fans also like") {
+                Shelf("Fans also like", Modifier.wholeSection()) {
                     items(similarArtists, key = { it.id }) {
                         CatalogArtistCard(it.id, it.name, it.image, subtitle = null, focusKey = "artist:similar:${it.id}")
                     }
@@ -207,7 +217,7 @@ fun ArtistScreen(route: Route.Artist) {
 @Composable
 private fun ReleaseShelf(title: String, releases: List<ReleaseGroup>, artistName: String, artistMbid: String?) {
     val nav = LocalNavigator.current
-    Shelf(title) {
+    Shelf(title, Modifier.wholeSection()) {
         items(releases, key = { it.id }) { release ->
             MediaCard(
                 title = release.title,

@@ -238,9 +238,13 @@ private fun ActivityRow(item: ActivityItem, onClick: () -> Unit) {
                         else -> AurralColors.Warning
                     },
                 )
-                relativeTime(item.requestedAt)?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = AurralColors.Tertiary)
-                }
+                // Where it came from, then when. A failed one came from nowhere: the source the server
+                // names is only the last it tried, and the line above already says what each one did.
+                val failed = item.status == "failed" || item.status == "error"
+                listOfNotNull(item.sourceLabel?.takeUnless { failed }?.let { "via $it" }, relativeTime(item.requestedAt))
+                    .joinToString(" · ")
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AurralColors.Tertiary, maxLines = 1) }
             }
         }
     }

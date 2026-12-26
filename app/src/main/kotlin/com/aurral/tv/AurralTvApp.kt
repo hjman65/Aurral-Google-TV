@@ -84,6 +84,15 @@ class AurralTvApp : Application(), SingletonImageLoader.Factory {
     /** Goes up when the user's playlists have changed, so screens showing them read them again. */
     val playlistChanges = MutableStateFlow(0)
 
+    /** Goes up when songs or albums came into the Library, so screens showing it read it again. */
+    val libraryChanges = MutableStateFlow(0)
+
+    /** Forgets what was read of the Library and has the screens showing it read it again. */
+    fun libraryChanged() {
+        _api.value?.let { cache.libraryChanged(it.serverUrl) }
+        libraryChanges.value += 1
+    }
+
     /** Plays the server hasn't been told about yet. Kept on the TV, so closing the app doesn't lose them. */
     private val outbox by lazy { PlayOutbox(store.heldPlays, { store.heldPlays = it }) }
 

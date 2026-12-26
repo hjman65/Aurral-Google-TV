@@ -15,6 +15,8 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
@@ -32,6 +34,26 @@ class ExactRenderersFactory(context: Context) : DefaultRenderersFactory(context)
     init {
         setEnableAudioFloatOutput(true)
     }
+
+    /**
+     * Keeps about a second of sound queued for Android instead of a quarter to
+     * three quarters. With less, the SHIELD's HDMI output ran dry for a moment
+     * whenever the TV got busy, as with a press of the remote, and the music
+     * crackled. Pausing, seeking and the volume still act at once: they don't
+     * wait for the queue to play out.
+     */
+    override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
+        DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+            .setAudioTrackBufferSizeProvider(
+                DefaultAudioTrackBufferSizeProvider.Builder()
+                    .setMinPcmBufferDurationUs(750_000)
+                    .setTargetPcmBufferDurationUs(1_000_000)
+                    .setMaxPcmBufferDurationUs(1_500_000)
+                    .build(),
+            )
+            .build()
 
     override fun buildAudioRenderers(
         context: Context,

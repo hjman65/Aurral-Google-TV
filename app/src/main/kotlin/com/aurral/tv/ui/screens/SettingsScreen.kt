@@ -70,7 +70,7 @@ fun SettingsScreen() {
         item("account") {
             SettingRow(
                 "Account",
-                value = user?.username ?: "Sign-in is off",
+                value = if (HideIdentity) null else user?.username ?: "Sign-in is off",
                 icon = Icons.Person,
                 onClick = { nav.push(Route.SettingsPage(PAGE_ACCOUNT)) },
                 focusKey = "settings:account",
@@ -145,7 +145,7 @@ fun SettingsScreen() {
         item("server") {
             SettingRow(
                 "Server",
-                value = session.serverUrl.removePrefix("http://").removePrefix("https://"),
+                value = if (HideIdentity) null else session.serverUrl.removePrefix("http://").removePrefix("https://"),
                 body = if (user?.isAdmin == true) "Scan the Library, proxy headers" else "Proxy headers",
                 icon = Icons.Library,
                 onClick = { nav.push(Route.SettingsPage(PAGE_SERVER)) },
