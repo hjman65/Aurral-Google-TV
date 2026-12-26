@@ -2,6 +2,7 @@ package com.aurral.tv.data
 
 import android.content.SharedPreferences
 import com.aurral.tv.core.AurralJson
+import com.aurral.tv.core.LibrarySource
 import com.aurral.tv.core.Session
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -106,6 +107,8 @@ private data class UserSettings(
     val playback: PlaybackSettings = PlaybackSettings(),
     val appearance: Appearance = Appearance(),
     val libraryFilters: Map<String, LibraryFilter> = emptyMap(),
+    /** What part of the Library the queue this TV saved last came from, if any. */
+    val queueSource: LibrarySource? = null,
 )
 
 /**
@@ -142,6 +145,13 @@ class AppStore(private val prefs: SharedPreferences) {
         update { it.copy(appearance = next) }
         _appearance.value = next
     }
+
+    /** What part of the Library the user's queue came from when this TV last saved it, for shuffle once it's picked up again. */
+    var queueSource: LibrarySource?
+        get() = current().queueSource
+        set(value) {
+            if (value != current().queueSource) update { it.copy(queueSource = value) }
+        }
 
     /** The filter last picked on a Library [tab] (albums, artists or songs). */
     fun libraryFilter(tab: String): LibraryFilter = current().libraryFilters[tab] ?: LibraryFilter()

@@ -29,6 +29,18 @@ import okhttp3.coroutines.executeAsync
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+/** Every playable song of the Library, or the part [spec] picks in the terms of [AurralApi.libraryQueue]. */
+@kotlinx.serialization.Serializable
+data class LibrarySource(val spec: JsonObject) {
+    constructor(favorite: Boolean = false, status: String? = null, genre: String? = null) : this(
+        buildJsonObject {
+            if (favorite) put("favorite", true)
+            status?.let { put("status", it) }
+            genre?.let { put("genre", it) }
+        },
+    )
+}
+
 /** The app contract version this client is built against. */
 const val SUPPORTED_API_VERSION = 2
 
@@ -420,6 +432,21 @@ class AurralApi(
                 }
             },
         )
+
+    /**
+     * Up to [most] Library songs drawn at random by Aurral from [source].
+     * Each page leaves out the ones before it.
+     */
+    suspend fun randomLibraryTracks(source: LibrarySource = LibrarySource(), most: Int = 3 * LIBRARY_QUEUE_PAGE): List<QueueTrack> {
+        val drawn = LinkedHashMap<String, QueueTrack>()
+        while (drawn.size < most) {
+            val page = libraryQueue(source.spec, shuffle = true, offset = 0, exclude = drawn.values.mapNotNull { it.libraryTrackId })
+            val before = drawn.size
+            page.tracks.forEach { drawn.putIfAbsent(it.id, it) }
+            if (!page.hasMore || drawn.size == before) break
+        }
+        return drawn.values.take(most)
+    }
 
     /** Ask Aurral to fetch an album it doesn't have yet. */
     suspend fun requestAlbum(albumMbid: String, albumName: String, artistMbid: String, artistName: String): RequestAlbumResponse =

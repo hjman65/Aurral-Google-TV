@@ -5,6 +5,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.aurral.tv.AurralTvApp
+import com.aurral.tv.core.LibrarySource
 import com.aurral.tv.core.AurralApi
 import com.aurral.tv.core.LibAlbum
 import com.aurral.tv.core.RadioArtist
@@ -52,16 +53,16 @@ class Actions(
         }
     }
 
-    fun play(tracks: List<Track>, start: Int = 0, shuffle: Boolean = false) {
+    fun play(tracks: List<Track>, start: Int = 0, shuffle: Boolean = false, source: LibrarySource? = null) {
         if (tracks.none { it.isPlayable }) return toast("Nothing here can play yet.")
-        player.play(tracks, start, shuffle)
+        player.play(tracks, start, shuffle, source = source)
     }
 
     /** Fetches a list, then plays it. */
-    fun playLoaded(failure: String = "Couldn't play.", shuffle: Boolean = false, load: suspend (AurralApi) -> List<Track>) =
+    fun playLoaded(failure: String = "Couldn't play.", shuffle: Boolean = false, source: LibrarySource? = null, load: suspend (AurralApi) -> List<Track>) =
         launch(failure) {
             val tracks = load(api)
-            if (tracks.none { it.isPlayable }) toast("Nothing here can play yet.") else player.play(tracks, shuffle = shuffle)
+            if (tracks.none { it.isPlayable }) toast("Nothing here can play yet.") else player.play(tracks, shuffle = shuffle, source = source)
         }
 
     fun radio(label: String, trackIds: List<String> = emptyList(), albumIds: List<String> = emptyList(), artists: List<RadioArtist> = emptyList()) =
@@ -229,7 +230,7 @@ class Actions(
     }
 
     /** The long-press menu for a song. [list] and [index] let "Play from here" keep the rest. */
-    fun trackMenu(track: Track, list: List<Track> = emptyList(), index: Int = -1, extra: List<MenuItem> = emptyList()) {
+    fun trackMenu(track: Track, list: List<Track> = emptyList(), index: Int = -1, extra: List<MenuItem> = emptyList(), source: LibrarySource? = null) {
         val items = buildList {
             if (track.isPlayable) {
                 add(MenuItem("Play next", Icons.PlayNext) { player.playNext(listOf(track)); toast("Plays next: ${track.title}") })
@@ -252,7 +253,7 @@ class Actions(
             }
             if (track.libraryAlbumId != null || track.albumMbid != null) add(MenuItem("Go to album", Icons.Album) { openAlbum(track) })
             if (track.libraryArtistId != null || track.artistMbid != null) add(MenuItem("Go to artist", Icons.Person) { openArtist(track) })
-            if (index >= 0 && list.size > 1) add(MenuItem("Play from here", Icons.Play) { play(list, index) })
+            if (index >= 0 && list.size > 1) add(MenuItem("Play from here", Icons.Play) { play(list, index, source = source) })
             add(MenuItem("About", Icons.Info) { about(track) })
         }
         menu.show("${track.title} · ${track.artist}", items)
@@ -366,7 +367,7 @@ class Actions(
             app.searchFor.value = request.spoken
             if (nav.current != Route.Search) nav.push(Route.Search)
         } else {
-            player.play(found.tracks, shuffle = request.shuffle)
+            player.play(found.tracks, shuffle = request.shuffle, source = found.source)
             toast("Playing ${found.label}")
             nav.push(Route.NowPlaying)
         }

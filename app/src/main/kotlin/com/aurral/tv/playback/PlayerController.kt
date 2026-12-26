@@ -19,6 +19,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.aurral.tv.aurralApp
+import com.aurral.tv.core.LibrarySource
 import com.aurral.tv.core.Track
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.delay
@@ -157,8 +158,9 @@ class PlayerController(private val context: Context) : Player.Listener {
     /**
      * Replaces the queue with [tracks] and plays from [start]. Shuffle orders
      * them once, up front, so the queue shows what plays next.
+     * [source] says what part of the Library the tracks are only a stretch of.
      */
-    fun play(tracks: List<Track>, start: Int = 0, shuffle: Boolean = false, startPositionMs: Long = 0) {
+    fun play(tracks: List<Track>, start: Int = 0, shuffle: Boolean = false, startPositionMs: Long = 0, source: LibrarySource? = null) {
         val c = take() ?: return
         val playable = tracks.filter { it.isPlayable }
         if (playable.isEmpty()) return
@@ -166,7 +168,7 @@ class PlayerController(private val context: Context) : Player.Listener {
         error = null
         val items = items(playable)
         val startIndex = if (shuffle) 0 else playable.indexOf(first).coerceAtLeast(0)
-        context.aurralApp.queueOrder.play(c, items, if (shuffle) items.shuffled() else null, startIndex, startPositionMs)
+        context.aurralApp.queueOrder.play(c, items, if (shuffle) items.shuffled() else null, startIndex, startPositionMs, source = source)
     }
 
     /** Plays [tracks] after the current song. */
@@ -229,7 +231,7 @@ class PlayerController(private val context: Context) : Player.Listener {
      */
     fun toggleShuffle() {
         val c = take() ?: return
-        context.aurralApp.queueOrder.setShuffled(c, !shuffled)
+        context.aurralApp.shuffleQueue(!shuffled) { c }
     }
 
     fun cycleRepeat() {

@@ -3,7 +3,6 @@ package com.aurral.tv.ui.screens
 import com.aurral.tv.ui.components.TitleTop
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.text.style.TextOverflow
-import com.aurral.tv.core.toTracks
 import androidx.compose.runtime.getValue
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.produceState
@@ -26,6 +25,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import com.aurral.tv.core.LibrarySource
 import com.aurral.tv.core.ApiException
 import com.aurral.tv.core.DiscoverArtist
 import com.aurral.tv.core.LibAlbum
@@ -164,7 +164,9 @@ fun HomeScreen() {
                             icon = Icons.Play,
                             artwork = track.artworkUrl,
                             onClick = {
-                                player.play(queue.tracks.map { it.toTrack() }, queue.currentIndex, startPositionMs = queue.positionMs)
+                                // Saved by this TV, shuffle can still draw from all of what it came from.
+                                val source = app.store.queueSource.takeIf { queue.changedBy == app.connectWriterId }
+                                player.play(queue.tracks.map { it.toTrack() }, queue.currentIndex, startPositionMs = queue.positionMs, source = source)
                                 nav.push(Route.NowPlaying)
                             },
                             focusKey = "resume",
@@ -353,25 +355,11 @@ fun startYourRadio(actions: com.aurral.tv.ui.Actions) {
 
 internal suspend fun yourRadio(api: com.aurral.tv.core.AurralApi): List<com.aurral.tv.core.Track> {
     val recent = api.library("tracks", pageSize = 5, sort = "played", direction = "asc", availableOnly = true).tracks
-    return if (recent.isEmpty()) shuffledLibrary(api)
+    return if (recent.isEmpty()) api.randomLibraryTracks().map { it.toTrack() }
     else api.radio(trackIds = recent.map { it.id }, limit = 50).map { it.toTrack() }
 }
 
-/** Shuffles the Library, or only its favorites or songs with a [status]. */
-fun shuffleLibrary(actions: com.aurral.tv.ui.Actions, favorite: Boolean = false, status: String? = null) {
-    actions.playLoaded("Couldn't shuffle your Library.", shuffle = true) { api -> shuffledLibrary(api, favorite, status) }
-}
-
-/** Up to 300 songs from across the Library (or the part [favorite] and [status] pick), read from a few random pages. */
-private suspend fun shuffledLibrary(
-    api: com.aurral.tv.core.AurralApi,
-    favorite: Boolean = false,
-    status: String? = null,
-): List<com.aurral.tv.core.Track> {
-    suspend fun page(number: Int) =
-        api.library("tracks", page = number, pageSize = 100, favorite = favorite, status = status, availableOnly = true)
-    val first = page(1)
-    val pages = (first.total + 99) / 100
-    val others = (2..pages).shuffled().take(2).flatMap { page(it).toTracks() }
-    return (first.toTracks() + others).filter { it.isPlayable }
+/** Shuffles the Library, or the part of it [source] picks. */
+fun shuffleLibrary(actions: com.aurral.tv.ui.Actions, source: LibrarySource = LibrarySource()) {
+    actions.playLoaded("Couldn't shuffle your Library.", shuffle = true, source = source) { api -> api.randomLibraryTracks(source).map { it.toTrack() } }
 }

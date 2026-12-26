@@ -213,4 +213,19 @@ class ApiClientTest {
         assertTrue(layout.drop(1).all { it.enabled })
         assertEquals(DISCOVER_SECTION_IDS, normalizeDiscoverLayout(null).map { it.id })
     }
+
+    @Test fun `a Library shuffle is drawn by the server, each page leaving out the ones before`() = runTest {
+        fun page(ids: IntRange, more: Boolean) = MockResponse(
+            body = ids.joinToString(",", """{"tracks":[""", """],"hasMore":$more}""") { """{"id":"$it","libraryTrackId":$it}""" },
+        )
+        server.enqueue(page(1..100, true))
+        server.enqueue(page(101..130, false))
+        val drawn = AurralApi(http, base()).randomLibraryTracks(LibrarySource(genre = "jazz"))
+        assertEquals((1..130).map { "$it" }, drawn.map { it.id })
+        val first = server.takeRequest()
+        assertEquals("/api/library/tracks/queue", first.url.encodedPath)
+        val asked = first.body!!.utf8()
+        assertTrue(asked, asked.contains("\"shuffle\":true") && asked.contains("\"genre\":\"jazz\"") && !asked.contains("exclude"))
+        assertTrue(server.takeRequest().body!!.utf8().contains("\"exclude\":[\"1\",\"2\","))
+    }
 }

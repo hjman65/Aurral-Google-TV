@@ -108,6 +108,8 @@ class PlaybackReporter(private val app: AurralTvApp, private var player: ExoPlay
         val index = tracks.take(player.currentMediaItemIndex).count { it?.streamPath != null }
         val position = player.currentPosition
         if (paths.getOrNull(index) != current) return
+        val session = app.store.session.value
+        if (session != null && owner?.let { app.sameAccount(session, it.session) } == true) app.store.queueSource = app.queueOrder.source
         send { it.savePlayQueue(paths, index, position, app.connectWriterId) }
     }
 

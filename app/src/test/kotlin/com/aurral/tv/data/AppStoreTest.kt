@@ -2,6 +2,7 @@ package com.aurral.tv.data
 
 import android.content.SharedPreferences
 import com.aurral.tv.core.AurralJson
+import com.aurral.tv.core.LibrarySource
 import com.aurral.tv.core.Session
 import com.aurral.tv.core.User
 import kotlinx.serialization.encodeToString
@@ -38,6 +39,17 @@ class AppStoreTest {
         assertEquals(IdleDrift.LARGE, store.settings.value.idleDrift)
         assertTrue(store.appearance.value.light)
         assertTrue(store.libraryFilter("songs").favorites)
+    }
+
+    @Test fun `what the saved queue came from is kept for each user`() {
+        AppStore(prefs).apply {
+            saveSession(ana)
+            queueSource = LibrarySource(favorite = true, genre = "jazz")
+        }
+        val store = AppStore(prefs)
+        assertEquals(LibrarySource(favorite = true, genre = "jazz"), store.queueSource)
+        store.saveSession(ben)
+        assertNull(store.queueSource)
     }
 
     @Test fun `settings outlast signing out and closing the app`() {

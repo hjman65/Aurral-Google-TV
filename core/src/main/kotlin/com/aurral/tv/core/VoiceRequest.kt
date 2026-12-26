@@ -113,8 +113,8 @@ fun pickMatch(request: VoiceRequest, found: LibrarySearch): VoiceMatch? {
     return choices.filter { it.first > 0 }.maxByOrNull { it.first }?.second
 }
 
-/** What to play for a request, and what to call it on screen. */
-data class VoiceResult(val label: String, val tracks: List<Track>)
+/** What to play for a request, and what to call it on screen. [source] says what part of the Library it is only some of. */
+data class VoiceResult(val label: String, val tracks: List<Track>, val source: LibrarySource? = null)
 
 /** Finds what [request] asks for in the Library and loads its songs. Null when the Library has nothing like it. */
 suspend fun AurralApi.findToPlay(request: VoiceRequest): VoiceResult? {
@@ -142,6 +142,7 @@ suspend fun AurralApi.findToPlay(request: VoiceRequest): VoiceResult? {
 private suspend fun AurralApi.genre(name: String): VoiceResult? {
     val asked = spokenForm(name).removeSuffix(" music")
     val genre = library("genres", pageSize = 100, query = asked).genres.firstOrNull { spokenForm(it.name) == asked } ?: return null
-    val tracks = library("tracks", pageSize = 100, genre = genre.name).toTracks().filter { it.isPlayable }
-    return VoiceResult(genre.name, tracks.shuffled()).takeIf { tracks.isNotEmpty() }
+    val source = LibrarySource(genre = genre.name)
+    val tracks = randomLibraryTracks(source).map { it.toTrack() }.filter { it.isPlayable }
+    return VoiceResult(genre.name, tracks, source).takeIf { tracks.isNotEmpty() }
 }

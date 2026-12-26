@@ -3,6 +3,9 @@
 package com.aurral.tv.ui
 
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -57,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.DrawerValue
 import androidx.tv.material3.Icon
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.ModalNavigationDrawer
 import androidx.tv.material3.NavigationDrawerItem
@@ -240,7 +244,7 @@ private fun AppShell(nav: Navigator, player: PlayerController) {
                 Modifier
                     .fillMaxHeight()
                     .alpha(shown)
-                    .background(if (value == DrawerValue.Open) AurralColors.Background else androidx.compose.ui.graphics.Color.Transparent)
+                    .background(if (value == DrawerValue.Open) AurralColors.Background else AurralColors.Clear)
                     .padding(horizontal = 12.dp, vertical = 24.dp)
                     // Right goes back to the item the screen had focused, not to whichever
                     // lines up with the menu entry.
@@ -335,6 +339,11 @@ private fun AppShell(nav: Navigator, player: PlayerController) {
 /** The icons of the closed menu, and the handle beside them. */
 private val ClosedMenuColor get() = AurralColors.Text.copy(alpha = 0.4f)
 
+/** A tiny dot just right of the icon, marking the page the listener is on whatever the accent color. */
+private fun Modifier.currentDot(color: Color) = drawBehind {
+    drawCircle(color, radius = 2.dp.toPx(), center = Offset(size.width + 6.dp.toPx(), size.height / 2))
+}
+
 @Composable
 private fun NavigationDrawerScope.DrawerEntry(
     selected: Boolean,
@@ -350,10 +359,12 @@ private fun NavigationDrawerScope.DrawerEntry(
         onClick = onClick,
         modifier = modifier,
         leadingContent = {
-            if (artwork != null || icon == null) {
-                Artwork(artwork, Modifier.size(28.dp), sizeHint = 48.dp, placeholder = Icons.Note, shape = RoundedCornerShape(4.dp))
-            } else {
-                Icon(icon, contentDescription = null)
+            Box(if (selected) Modifier.currentDot(LocalContentColor.current) else Modifier) {
+                if (artwork != null || icon == null) {
+                    Artwork(artwork, Modifier.size(28.dp), sizeHint = 48.dp, placeholder = Icons.Note, shape = RoundedCornerShape(4.dp))
+                } else {
+                    Icon(icon, contentDescription = null)
+                }
             }
         },
         supportingContent = supporting?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
@@ -361,8 +372,8 @@ private fun NavigationDrawerScope.DrawerEntry(
             inactiveContentColor = ClosedMenuColor,
             focusedContainerColor = AurralColors.Brand,
             focusedContentColor = AurralColors.OnBrand,
-            selectedContainerColor = AurralColors.SurfaceHigh,
-            selectedContentColor = AurralColors.BrandStrong,
+            selectedContainerColor = AurralColors.Clear,
+            selectedContentColor = AurralColors.Brand,
         ),
     ) {
         Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)

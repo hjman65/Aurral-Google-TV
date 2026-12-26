@@ -5,6 +5,7 @@ package com.aurral.tv.ui.screens
 import com.aurral.tv.ui.components.tabColors
 import com.aurral.tv.ui.components.TitleTop
 import com.aurral.tv.ui.components.ScreenTitle
+import com.aurral.tv.core.LibrarySource
 import com.aurral.tv.core.toTracks
 import com.aurral.tv.data.LibraryFilter
 import com.aurral.tv.data.AppStore
@@ -116,6 +117,7 @@ private val statuses = listOf(
 private data class ListFilter(val favorites: Boolean, val status: Status, val sort: Sort) {
     val key get() = "${if (favorites) "fav" else "all"}/${status.value.orEmpty()}/${sort.sort}/${sort.direction}"
     val isDefault get() = !favorites && status.value == null
+    val source get() = LibrarySource(favorite = favorites, status = status.value)
 }
 
 private const val TAB_PLAYLISTS = "Playlists"
@@ -443,7 +445,7 @@ private fun SongList(songs: FilterState, first: FocusRequester) {
             ActionButton(
                 "Play",
                 Icons.Play,
-                { actions.play(list.items.toList()) },
+                { actions.play(list.items.toList(), source = filter.source) },
                 if (empty) Modifier else Modifier.focusRequester(first).focusProperties { if (menuEntry != null) left = menuEntry },
                 emphasized = true,
                 enabled = !empty,
@@ -453,7 +455,7 @@ private fun SongList(songs: FilterState, first: FocusRequester) {
             ActionButton(
                 "Shuffle",
                 Icons.Shuffle,
-                { shuffleLibrary(actions, filter.favorites, filter.status.value) },
+                { shuffleLibrary(actions, filter.source) },
                 Modifier.padding(end = 12.dp),
                 enabled = !empty,
                 focusKey = "songs:shuffle",
@@ -484,8 +486,8 @@ private fun SongList(songs: FilterState, first: FocusRequester) {
                     itemsIndexed(list.items, key = { _, track -> track.key }) { index, track ->
                         TrackRow(
                             track,
-                            onClick = { actions.play(list.items.toList(), index) },
-                            onLongClick = { actions.trackMenu(track, list.items.toList(), index) },
+                            onClick = { actions.play(list.items.toList(), index, source = filter.source) },
+                            onLongClick = { actions.trackMenu(track, list.items.toList(), index, source = filter.source) },
                             modifier = letters.item(index),
                             showAlbum = true,
                             focusKey = "song:${track.key}",
@@ -541,10 +543,7 @@ fun GenreScreen(route: Route.Genre) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             ScreenTitle(route.name, Modifier.padding(bottom = 4.dp))
             ActionButton("Shuffle genre", Icons.Shuffle, {
-                actions.playLoaded(shuffle = true) { api ->
-                    val result = api.library("tracks", pageSize = 100, genre = route.name, availableOnly = true)
-                    result.toTracks()
-                }
+                shuffleLibrary(actions, LibrarySource(genre = route.name))
             }, Modifier.focusProperties { if (menuEntry != null) left = menuEntry }, emphasized = true, focusKey = "genre:shuffle", compact = true)
         }
         Spacer(Modifier.height(4.dp))

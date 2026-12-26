@@ -19,6 +19,7 @@ import com.aurral.tv.core.ConnectTransfer
 import com.aurral.tv.core.LIBRARY_QUEUE_PAGE
 import com.aurral.tv.core.PlayerConnectSocket
 import com.aurral.tv.core.QueuedTrack
+import com.aurral.tv.core.LibrarySource
 import com.aurral.tv.core.RadioArtist
 import com.aurral.tv.core.Track
 import com.aurral.tv.core.mergeReordered
@@ -286,8 +287,8 @@ class RemotePlayback(private val app: AurralTvApp, private var player: ExoPlayer
                 player.seekTo(((command.position ?: 0.0) * 1000).toLong().coerceIn(0, duration))
             }
             "set_volume", "set_muted", "toggle_mute" -> return ConnectOutcome.VOLUME_FIXED
-            "set_shuffle" -> app.queueOrder.setShuffled(player, command.enabled)
-            "toggle_shuffle" -> app.queueOrder.setShuffled(player, !app.queueOrder.shuffled)
+            "set_shuffle" -> app.shuffleQueue(command.enabled) { player }
+            "toggle_shuffle" -> app.shuffleQueue(!app.queueOrder.shuffled) { player }
             "toggle_repeat" -> player.cycleRepeat()
             "set_autoplay" -> app.store.updateSettings { it.copy(autoplay = command.enabled) }
             "skip_to" -> {
@@ -361,21 +362,21 @@ class RemotePlayback(private val app: AurralTvApp, private var player: ExoPlayer
     }
 
     /** Starts [items] with the one at [start], the rest after it, shuffled if asked. */
-    private fun begin(items: List<MediaItem>, start: Int, shuffle: Boolean) {
+    private fun begin(items: List<MediaItem>, start: Int, shuffle: Boolean, source: LibrarySource? = null) {
         plays += 1
-        if (!shuffle) return app.queueOrder.play(player, items, null, start)
+        if (!shuffle) return app.queueOrder.play(player, items, null, start, source = source)
         val first = items[start]
-        app.queueOrder.play(player, items, listOf(first) + items.filter { it !== first }.shuffled(), 0)
+        app.queueOrder.play(player, items, listOf(first) + items.filter { it !== first }.shuffled(), 0, source = source)
     }
 
-    private fun playTracks(tracks: List<ConnectTrack>, startId: String?, shuffle: Boolean): ConnectOutcome {
+    private fun playTracks(tracks: List<ConnectTrack>, startId: String?, shuffle: Boolean, source: LibrarySource? = null): ConnectOutcome {
         val playable = tracks.mapNotNull { sent -> sent.toTrack()?.takeIf { it.isPlayable }?.let { sent.id to it } }
         if (playable.isEmpty()) return ConnectOutcome.NOTHING_TO_PLAY
         // Shuffle stays on until it's turned off, as in Aurral's other players.
         val shuffled = shuffle || app.queueOrder.shuffled
         val named = playable.indexOfFirst { (id, _) -> id == startId }
         val start = if (named >= 0) named else if (shuffled) playable.indices.random() else 0
-        begin(items(playable.map { it.second }), start, shuffled)
+        begin(items(playable.map { it.second }), start, shuffled, source)
         return ConnectOutcome.OK
     }
 
@@ -468,8 +469,10 @@ class RemotePlayback(private val app: AurralTvApp, private var player: ExoPlayer
         val api = app.api.value ?: return ConnectOutcome.NOTHING_TO_PLAY
         val shuffle = command.shuffle || app.queueOrder.shuffled
         val partial = (command.spec["partial"] as? JsonPrimitive)?.content == "true"
+        // What was sent, or fits here, may be only some of it: shuffle then draws from all of it.
+        val source = LibrarySource(command.spec)
         if (command.first == null && command.initialTracks.isNotEmpty() && (!shuffle || !partial)) {
-            return playTracks(command.initialTracks, command.startTrackId, shuffle)
+            return playTracks(command.initialTracks, command.startTrackId, shuffle, source.takeIf { partial })
         }
         plays += 1
         val play = plays
@@ -491,7 +494,7 @@ class RemotePlayback(private val app: AurralTvApp, private var player: ExoPlayer
         val items = items(tracks)
         plays += 1
         // Aurral has shuffled them already.
-        app.queueOrder.play(player, items, items.takeIf { shuffle }, 0)
+        app.queueOrder.play(player, items, items.takeIf { shuffle }, 0, source = source)
         return ConnectOutcome.OK
     }
 

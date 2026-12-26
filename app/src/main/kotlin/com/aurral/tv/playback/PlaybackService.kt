@@ -21,8 +21,11 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.aurral.tv.MainActivity
 import com.aurral.tv.aurralApp
+import com.aurral.tv.core.LibrarySource
 import com.aurral.tv.core.VoiceRequest
+import com.aurral.tv.core.VoiceResult
 import com.aurral.tv.core.findToPlay
+import com.aurral.tv.core.toTrack
 import com.aurral.tv.ui.screens.yourRadio
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -207,14 +210,19 @@ class PlaybackService : MediaSessionService() {
         val found = SettableFuture.create<MutableList<MediaItem>>()
         scope.launch {
             try {
-                val tracks = if (request.isAnything) yourRadio(api) else api.findToPlay(request)?.tracks
-                val playable = tracks.orEmpty().filter { it.isPlayable }.let { if (request.shuffle) it.shuffled() else it }
+                val result = when {
+                    !request.isAnything -> api.findToPlay(request)
+                    request.shuffle -> LibrarySource().let { all -> VoiceResult("", api.randomLibraryTracks(all).map { it.toTrack() }, all) }
+                    else -> VoiceResult("", yourRadio(api))
+                }
+                val playable = result?.tracks.orEmpty().filter { it.isPlayable }
                 if (playable.isEmpty()) {
                     found.setException(NoSuchElementException("Nothing matches"))
                 } else {
-                    app.queueOrder.clear()
                     val options = MediaItems.options(app)
-                    found.set(playable.map { MediaItems.build(it, api, options) }.toMutableList())
+                    val items = playable.map { MediaItems.build(it, api, options) }
+                    app.queueOrder.started(items, request.shuffle, source = result?.source)
+                    found.set((if (request.shuffle) items.shuffled() else items).toMutableList())
                 }
             } catch (e: Exception) {
                 found.setException(e)
