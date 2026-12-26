@@ -203,8 +203,8 @@ fun ActionCard(
             .then(if (focusKey != null) Modifier.rememberFocus(focusKey, primary) else Modifier),
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = AurralColors.Surface,
-            focusedContainerColor = AurralColors.SurfaceHigh,
+            containerColor = AurralColors.Clear,
+            focusedContainerColor = AurralColors.Clear,
             contentColor = AurralColors.Text,
             focusedContentColor = AurralColors.Text,
         ),
@@ -427,7 +427,7 @@ fun TrackRow(
         colors = ClickableSurfaceDefaults.colors(
             containerColor = Color.Transparent,
             contentColor = AurralColors.Text,
-            focusedContainerColor = AurralColors.SurfaceHigh,
+            focusedContainerColor = AurralColors.Clear,
             focusedContentColor = AurralColors.Text,
         ),
         // No growth on focus: it nudged the row's contents sideways.

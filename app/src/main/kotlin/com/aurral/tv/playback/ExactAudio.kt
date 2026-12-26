@@ -37,9 +37,9 @@ class ExactRenderersFactory(context: Context) : DefaultRenderersFactory(context)
 
     /**
      * Keeps about a second of sound queued for Android instead of a quarter to
-     * three quarters. With less, the SHIELD's HDMI output ran dry for a moment
-     * whenever the TV got busy, as with a press of the remote, and the music
-     * crackled. Pausing, seeking and the volume still act at once: they don't
+     * three quarters, so the music has more to go on when the TV gets busy.
+     * It didn't stop the crackling heard now and then on a SHIELD, whose HDMI
+     * output runs dry further on; what sets that off isn't known. Pausing, seeking and the volume still act at once: they don't
      * wait for the queue to play out.
      */
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =

@@ -102,9 +102,9 @@ private fun PersonTile(name: String, detail: String?, icon: ImageVector, modifie
             modifier = modifier.size(160.dp),
             shape = ClickableSurfaceDefaults.shape(shape),
             colors = ClickableSurfaceDefaults.colors(
-                containerColor = AurralColors.Surface,
+                containerColor = AurralColors.Clear,
                 contentColor = AurralColors.Subtle,
-                focusedContainerColor = AurralColors.SurfaceHigh,
+                focusedContainerColor = AurralColors.Clear,
                 focusedContentColor = AurralColors.Text,
             ),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),

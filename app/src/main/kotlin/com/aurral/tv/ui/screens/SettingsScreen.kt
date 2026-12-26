@@ -70,7 +70,7 @@ fun SettingsScreen() {
         item("account") {
             SettingRow(
                 "Account",
-                value = if (HideIdentity) null else user?.username ?: "Sign-in is off",
+                value = user?.username ?: "Sign-in is off",
                 icon = Icons.Person,
                 onClick = { nav.push(Route.SettingsPage(PAGE_ACCOUNT)) },
                 focusKey = "settings:account",
@@ -145,7 +145,7 @@ fun SettingsScreen() {
         item("server") {
             SettingRow(
                 "Server",
-                value = if (HideIdentity) null else session.serverUrl.removePrefix("http://").removePrefix("https://"),
+                value = session.serverUrl.removePrefix("http://").removePrefix("https://"),
                 body = if (user?.isAdmin == true) "Scan the Library, proxy headers" else "Proxy headers",
                 icon = Icons.Library,
                 onClick = { nav.push(Route.SettingsPage(PAGE_SERVER)) },
@@ -331,11 +331,11 @@ internal fun SettingRow(
         modifier = Modifier.widthIn(max = 900.dp).fillMaxWidth().rememberFocus(focusKey, primary),
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = AurralColors.Surface,
+            containerColor = AurralColors.Clear,
             contentColor = if (destructive) AurralColors.Error else AurralColors.Text,
-            focusedContainerColor = AurralColors.SurfaceHigh,
+            focusedContainerColor = AurralColors.Clear,
             focusedContentColor = if (destructive) AurralColors.Error else AurralColors.Text,
-            disabledContainerColor = AurralColors.Surface,
+            disabledContainerColor = AurralColors.Clear,
             disabledContentColor = AurralColors.Tertiary,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),

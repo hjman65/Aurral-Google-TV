@@ -179,7 +179,6 @@ fun TextInput(
             Modifier
                 .fillMaxWidth()
                 .height(58.dp)
-                .background(if (focused) AurralColors.SurfaceHigh else AurralColors.Surface, RoundedCornerShape(12.dp))
                 .border(
                     BorderStroke(if (focused) 3.dp else 1.dp, if (focused) AurralColors.Brand else AurralColors.SurfaceHigh),
                     RoundedCornerShape(12.dp),

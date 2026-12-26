@@ -334,7 +334,8 @@ private fun <T> WithAlphabet(
 private fun <T> LoadMoreWhenNear(list: Paged<T>, lastVisible: () -> Int) {
     val app = LocalApp.current
     LaunchedEffect(list) {
-        snapshotFlow { lastVisible() >= list.items.size - 18 }.collect { near ->
+        // Asked again once a read under way is done, as after a change in the Library: it lets this one pass by.
+        snapshotFlow { !list.loading && lastVisible() >= list.items.size - 18 }.collect { near ->
             if (near) list.loadMore(app.scope)
         }
     }
@@ -559,8 +560,24 @@ fun GenreScreen(route: Route.Genre) {
 @androidx.compose.runtime.Stable
 internal class LibraryChrome {
     var scrolled by mutableStateOf(false)
+        private set
+    private var makesRoom by mutableStateOf(false)
     internal val focused = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
-    val hidden get() = scrolled && focused.values.none { it }
+    val hidden get() = makesRoom && focused.values.none { it }
+
+    /** The unfolded height of each part, in pixels. */
+    internal val heights = HashMap<String, Int>()
+
+    /**
+     * Takes in where the list is: whether it is [scrolled] away from its top,
+     * and by how much its content is taller than the space it has, [overflow].
+     * A list with less left over than folding gives back would then fit, stand
+     * at its top and unfold everything again, over and over; it doesn't fold.
+     */
+    fun update(scrolled: Boolean, overflow: Int, margin: Int) {
+        this.scrolled = scrolled
+        makesRoom = scrolled && (makesRoom || overflow > heights.values.sum() + margin)
+    }
 }
 
 internal val LocalLibraryChrome = androidx.compose.runtime.staticCompositionLocalOf<LibraryChrome?> { null }
@@ -574,16 +591,17 @@ private fun Modifier.libraryChrome(part: String): Modifier {
         androidx.compose.animation.core.tween(com.aurral.tv.ui.components.MotionMs),
         label = "library chrome",
     )
-    androidx.compose.runtime.DisposableEffect(part) { onDispose { chrome.focused.remove(part) } }
+    androidx.compose.runtime.DisposableEffect(part) { onDispose { chrome.focused.remove(part); chrome.heights.remove(part) } }
     return this
         .onFocusChanged { chrome.focused[part] = it.hasFocus }
         .clipToBounds()
-        .fold { shown }
+        .fold({ chrome.heights[part] = it }) { shown }
 }
 
 /** Shrinks to [shown] of its height, sliding up out of the space it gives back. */
-private fun Modifier.fold(shown: () -> Float) = layout { measurable, constraints ->
+private fun Modifier.fold(onHeight: (Int) -> Unit, shown: () -> Float) = layout { measurable, constraints ->
     val placeable = measurable.measure(constraints)
+    onHeight(placeable.height)
     val fraction = shown()
     val height = (placeable.height * fraction).toInt()
     layout(placeable.width, height) {
@@ -591,16 +609,27 @@ private fun Modifier.fold(shown: () -> Float) = layout { measurable, constraints
     }
 }
 
-/** Tells the Library's top area whether this tab's list is scrolled away from its top. */
+/** Tells the Library's top area whether this tab's list is scrolled away from its top, and how much taller it is than its space. */
 @Composable
-private fun ReportScrolled(scrolled: () -> Boolean) {
+private fun ReportScrolled(scrolled: () -> Boolean, overflow: () -> Int) {
     val chrome = LocalLibraryChrome.current ?: return
-    LaunchedEffect(chrome) { snapshotFlow(scrolled).collect { chrome.scrolled = it } }
-    androidx.compose.runtime.DisposableEffect(chrome) { onDispose { chrome.scrolled = false } }
+    val margin = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.roundToPx() }
+    LaunchedEffect(chrome) { snapshotFlow { scrolled() to overflow() }.collect { (away, over) -> chrome.update(away, over, margin) } }
+    androidx.compose.runtime.DisposableEffect(chrome) { onDispose { chrome.update(scrolled = false, overflow = 0, margin = margin) } }
 }
 
 @Composable
-internal fun ReportScrolled(state: androidx.compose.foundation.lazy.grid.LazyGridState) = ReportScrolled { state.canScrollBackward }
+internal fun ReportScrolled(state: androidx.compose.foundation.lazy.grid.LazyGridState) = ReportScrolled({ state.canScrollBackward }) {
+    val info = state.layoutInfo
+    val row = info.visibleItemsInfo.maxOfOrNull { it.size.height } ?: return@ReportScrolled 0
+    val rows = (info.totalItemsCount + info.maxSpan - 1) / info.maxSpan
+    rows * (row + info.mainAxisItemSpacing) - info.mainAxisItemSpacing + info.beforeContentPadding + info.afterContentPadding - info.viewportSize.height
+}
 
 @Composable
-private fun ReportScrolled(state: androidx.compose.foundation.lazy.LazyListState) = ReportScrolled { state.canScrollBackward }
+private fun ReportScrolled(state: androidx.compose.foundation.lazy.LazyListState) = ReportScrolled({ state.canScrollBackward }) {
+    val info = state.layoutInfo
+    if (info.visibleItemsInfo.isEmpty()) return@ReportScrolled 0
+    val row = info.visibleItemsInfo.sumOf { it.size } / info.visibleItemsInfo.size
+    info.totalItemsCount * (row + info.mainAxisItemSpacing) + info.beforeContentPadding + info.afterContentPadding - info.viewportSize.height
+}

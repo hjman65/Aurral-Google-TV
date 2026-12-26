@@ -589,9 +589,10 @@ private fun LicencesPage() {
                 shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
                 colors = ClickableSurfaceDefaults.colors(
                     containerColor = androidx.compose.ui.graphics.Color.Transparent,
-                    focusedContainerColor = AurralColors.Surface,
+                    focusedContainerColor = AurralColors.Clear,
                 ),
                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+                border = ClickableSurfaceDefaults.border(focusedBorder = androidx.tv.material3.Border(androidx.compose.foundation.BorderStroke(2.dp, AurralColors.Brand), shape = RoundedCornerShape(10.dp))),
             ) {
                 Text(
                     block.text,

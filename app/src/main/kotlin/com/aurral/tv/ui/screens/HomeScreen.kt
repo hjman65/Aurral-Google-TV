@@ -122,13 +122,13 @@ fun HomeScreen() {
                 horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
             ) {
                 Text(
-                    session.user?.username?.takeUnless { HideIdentity }?.let { "$greeting, $it" } ?: greeting,
+                    session.user?.username?.let { "$greeting, $it" } ?: greeting,
                     style = MaterialTheme.typography.headlineSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
                 )
-                if (!HideIdentity) Text(
+                Text(
                     session.serverUrl.removePrefix("http://").removePrefix("https://"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = AurralColors.Subtle,
@@ -375,6 +375,3 @@ private suspend fun shuffledLibrary(
     val others = (2..pages).shuffled().take(2).flatMap { page(it).toTracks() }
     return (first.toTracks() + others).filter { it.isPlayable }
 }
-
-/** Temporary, for screenshots: hides the user's name and server address on Home and in Settings. Set back to false to show them. */
-internal const val HideIdentity = false

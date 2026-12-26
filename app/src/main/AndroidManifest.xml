@@ -13,15 +13,14 @@
     <uses-feature android:name="android.software.leanback" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
-    <!-- The TV's voice input screen listens only for an app that may use the microphone itself;
-         without it the screen opens but never starts listening. -->
+    <!-- For voice search, which listens inside the app and asks for this the first time. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
-    <!-- Lets the app see whether the TV has a voice input screen for Search to open. -->
+    <!-- Lets the app see whether the TV has a speech recognizer for Search to listen with. -->
     <queries>
         <intent>
-            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+            <action android:name="android.speech.RecognitionService" />
         </intent>
     </queries>
 

@@ -58,6 +58,8 @@ object AurralColors {
     val Background get() = if (pure) pick(0x000000, 0xFFFFFF) else pick(0x0A0A0A, 0xF8F8F8)
     val Surface get() = pick(0x161616, 0xEEEEEE)
     val SurfaceHigh get() = pick(DARK_SURFACE_HIGH, LIGHT_SURFACE_HIGH)
+    /** Behind rows and cards, selected or not: nothing, so the page's background shows through. An outline marks the selected one. */
+    val Clear get() = androidx.compose.ui.graphics.Color.Transparent
     val Text get() = pick(0xFFFFFF, 0x111111)
     val Subtle get() = pick(0xB3B3B3, 0x4A4A4A)
     val Tertiary get() = pick(0x7A7A7A, 0x6B6B6B)

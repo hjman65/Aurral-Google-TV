@@ -81,8 +81,13 @@ data class Appearance(
     val custom: Int? = null,
     val background: AppBackground = AppBackground.PLAIN,
     val playerBackground: PlayerBackground = PlayerBackground.FADED,
-    /** Now Playing's bar ripples while a song plays, rather than lying flat. */
-    val wavyBar: Boolean = true,
+    /**
+     * Now Playing's bar ripples while a song plays, rather than lying flat. Saved under a
+     * new name since 0.6.3: until then it was on unless turned off, and saved that way for
+     * everyone, so what was saved doesn't say who chose it.
+     */
+    @SerialName("rippleBar")
+    val wavyBar: Boolean = false,
 )
 
 /** A Library tab's filter and order, kept between launches. */

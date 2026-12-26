@@ -211,9 +211,9 @@ private fun ActivityRow(item: ActivityItem, onClick: () -> Unit) {
         modifier = Modifier.fillMaxWidth().rememberFocus("activity:${item.id}"),
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = AurralColors.Surface,
+            containerColor = AurralColors.Clear,
             contentColor = AurralColors.Text,
-            focusedContainerColor = AurralColors.SurfaceHigh,
+            focusedContainerColor = AurralColors.Clear,
             focusedContentColor = AurralColors.Text,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),

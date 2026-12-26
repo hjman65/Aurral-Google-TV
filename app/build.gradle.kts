@@ -15,6 +15,9 @@ val keystoreProperties = Properties().apply {
 }
 
 android {
+    // Lets tests run code that writes to the log.
+    testOptions { unitTests.isReturnDefaultValues = true }
+
     namespace = "com.aurral.tv"
     // Compose 1.13 and Coil 3.7 need the Android 37.1 APIs to compile against.
     compileSdk = 37
@@ -24,8 +27,8 @@ android {
         applicationId = "com.aurral.tv"
         minSdk = 24
         targetSdk = 36
-        versionCode = 19
-        versionName = "0.6.2"
+        versionCode = 20
+        versionName = "0.6.3"
     }
 
     signingConfigs {

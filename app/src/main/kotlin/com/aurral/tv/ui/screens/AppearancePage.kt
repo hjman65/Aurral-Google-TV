@@ -136,7 +136,7 @@ internal fun AppearancePage() {
             ) { background -> store.updateAppearance { it.copy(playerBackground = background) } }
         }
         item("bar") {
-            SettingChoice("Now Playing scroll bar", null, listOf(true to "Wavy", false to "Standard"), look.wavyBar, "look:bar") { wavy ->
+            SettingChoice("Now Playing scroll bar", null, listOf(false to "Standard", true to "Wavy"), look.wavyBar, "look:bar") { wavy ->
                 store.updateAppearance { it.copy(wavyBar = wavy) }
             }
         }
@@ -253,7 +253,6 @@ private fun ColorSlider(title: String, value: String, at: Float, focusKey: Strin
                 true
             }
             .focusable()
-            .background(if (focused) AurralColors.SurfaceHigh else AurralColors.Surface, shape)
             .then(if (focused) Modifier.border(BorderStroke(2.dp, AurralColors.Brand), shape) else Modifier)
             .padding(horizontal = 22.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,

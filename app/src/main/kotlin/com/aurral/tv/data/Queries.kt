@@ -108,22 +108,36 @@ fun <T> query(key: String, staleMs: Long = 60_000, fetch: suspend (AurralApi) ->
         if (state.version == 0 && fresh && readAt[0] == libraryRev) return@LaunchedEffect
         readAt[0] = libraryRev
         state.loading = state.data == null
-        try {
-            val value = fetch(api)
-            app.cache.put(fullKey, value)
-            state.data = value
-            state.error = null
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e("Aurral", "Loading $key failed", e)
-            state.error = e
-        } finally {
-            state.loading = false
+        // After a change in the Library there may not be another to prompt a new read, so a failed one is tried again.
+        var tries = if (dependsOnLibrary(key) && state.data != null) RELOAD_TRIES else 1
+        while (true) {
+            try {
+                val value = fetch(api)
+                app.cache.put(fullKey, value)
+                state.data = value
+                state.error = null
+                break
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("Aurral", "Loading $key failed", e)
+                state.error = e
+            } finally {
+                state.loading = false
+            }
+            if (--tries == 0) break
+            delay(RETRY_MS)
         }
     }
     return state
 }
+
+/** How often a read after a change in the Library is tried, and how long it waits in between. */
+private const val RELOAD_TRIES = 3
+private const val RETRY_MS = 5_000L
+
+/** How many pages are asked for together when many are read. */
+private const val PAGES_AT_ONCE = 6
 
 /** One page of a paged list: its items and whether there are more. */
 data class PageResult<T>(val items: List<T>, val hasMore: Boolean, val total: Int? = null)
@@ -132,6 +146,7 @@ data class PageResult<T>(val items: List<T>, val hasMore: Boolean, val total: In
 @Stable
 class Paged<T>(
     private val keyOf: ((T) -> Any)? = null,
+    private val retryMs: Long = RETRY_MS,
     private val fetch: suspend (page: Int) -> PageResult<T>,
 ) {
     // Pages are read by offset, so an item can come round again when the
@@ -153,22 +168,27 @@ class Paged<T>(
     var stale = false
 
     /**
-     * Reads again as many pages as are loaded now and swaps them in at once,
-     * so the list keeps its length and the focus its place while new songs
-     * and albums appear in it.
+     * Reads again every page loaded now and swaps them in at once, so the list
+     * keeps its length and the focus its place while new songs and albums
+     * appear in it. A change that comes in meanwhile has it read once more, and
+     * a read that fails is tried again a little later.
      */
-    fun reload(scope: CoroutineScope) {
-        stale = false
-        if (loading) {
-            // After the page being read, so the two don't mix.
-            stale = true
-            return
-        }
-        val pages = page.coerceIn(1, 10)
+    fun reload(scope: CoroutineScope) = reload(scope, RELOAD_TRIES)
+
+    private fun reload(scope: CoroutineScope, tries: Int) {
+        stale = true
+        // Whatever is being read now sees to it once done, so the two don't mix.
+        if (loading) return
         loading = true
+        stale = false
         job = scope.launch {
+            var failed = false
             try {
-                val results = coroutineScope { (1..pages).map { async { fetch(it) } }.awaitAll() }
+                val results = ArrayList<PageResult<T>>()
+                for (some in (1..page.coerceAtLeast(1)).chunked(PAGES_AT_ONCE)) {
+                    results += coroutineScope { some.map { async { fetch(it) } }.awaitAll() }
+                    if (!results.last().hasMore) break
+                }
                 val fresh = HashSet<Any>()
                 val next = results.flatMap { result -> if (keyOf == null) result.items else result.items.filter { fresh.add(keyOf.invoke(it)) } }
                 seen.clear()
@@ -177,18 +197,25 @@ class Paged<T>(
                     items.clear()
                     items.addAll(next)
                 }
-                page = pages
+                page = results.size
                 hasMore = results.last().hasMore && results.last().items.isNotEmpty()
                 total = results.last().total ?: total
                 error = null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // The list as it was stays; the next change tries again.
+                // The list as it was stays.
                 Log.e("Aurral", "Reading a list again failed", e)
+                failed = true
                 stale = true
             } finally {
                 loading = false
+            }
+            if (!stale) return@launch
+            if (!failed) reload(scope)
+            else if (tries > 1) scope.launch {
+                delay(retryMs)
+                if (stale) reload(scope, tries - 1)
             }
         }
     }
@@ -208,7 +235,7 @@ class Paged<T>(
         while (true) {
             find(items)?.let { return it }
             if (!hasMore) return items.lastIndex.takeIf { it >= 0 }
-            loadMore(scope, pages = 6)
+            loadMore(scope, pages = PAGES_AT_ONCE)
             job?.join()
         }
     }
