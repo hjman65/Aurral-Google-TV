@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
@@ -316,11 +317,17 @@ class MenuHost {
     }
 }
 
+/** As many choices as fit one under another on a TV, below a title of two lines. */
+private const val MENU_ROWS = 7
+
 @Composable
 fun MenuDialog(host: MenuHost) {
     host.prompt?.let { return PromptDialog(host, it) }
     val title = host.title ?: return
-    val first = remember(host.serial) { FocusRequester() }
+    val choices = remember(host.serial) { List(host.items.size) { FocusRequester() } }
+    // Two columns when that lets every choice show. Longer still, as a list of playlists, scrolls.
+    val inTwo = host.details.isEmpty() && host.items.size in MENU_ROWS + 1..2 * MENU_ROWS
+    val rows = if (inTwo) (host.items.size + 1) / 2 else host.items.size
     // The menu opens while OK is still held from the long press. Until OK is
     // pressed afresh, its repeats and its release are swallowed, so letting go
     // doesn't choose the first item.
@@ -339,7 +346,32 @@ fun MenuDialog(host: MenuHost) {
         scope.launch { reading.animateScrollBy(way * reading.viewportSize * 0.6f) }
         return true
     }
-    Dialog(onDismissRequest = host::dismiss) {
+    @Composable
+    fun Choice(index: Int) {
+        val item = host.items[index]
+        ActionButton(
+            item.label,
+            item.icon,
+            onClick = {
+                host.dismiss()
+                item.action()
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged { if (it.hasFocus) chosen = index }
+                .focusRequester(choices[index])
+                .then(
+                    if (!inTwo) Modifier else Modifier.focusProperties {
+                        // Down goes through them all, on from the foot of one column to the head of the next.
+                        up = choices.getOrElse(index - 1) { FocusRequester.Cancel }
+                        down = choices.getOrElse(index + 1) { FocusRequester.Cancel }
+                        left = if (index >= rows) choices[index - rows] else FocusRequester.Cancel
+                        right = if (index < rows) choices[minOf(index + rows, choices.lastIndex)] else FocusRequester.Cancel
+                    },
+                ),
+        )
+    }
+    Dialog(onDismissRequest = host::dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
             Modifier
                 .onPreviewKeyEvent { event ->
@@ -348,17 +380,16 @@ fun MenuDialog(host: MenuHost) {
                     if (!armed && event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) armed = true
                     !armed
                 }
-                .width(if (host.details.isEmpty()) 420.dp else 620.dp)
+                .padding(vertical = 24.dp)
+                .width(if (inTwo) 800.dp else if (host.details.isEmpty()) 420.dp else 620.dp)
                 .background(AurralColors.Surface, RoundedCornerShape(20.dp))
-                // A long list, as of playlists, scrolls.
-                .then(if (host.details.isEmpty()) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-                .padding(20.dp),
+                .padding(vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, modifier = Modifier.padding(start = 6.dp, bottom = 6.dp))
+            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, modifier = Modifier.padding(start = 26.dp, end = 20.dp, bottom = 2.dp))
             if (host.details.isNotEmpty()) {
                 Column(
-                    Modifier.weight(1f, fill = false).verticalScroll(reading).padding(start = 6.dp, end = 6.dp, bottom = 10.dp),
+                    Modifier.weight(1f, fill = false).verticalScroll(reading).padding(start = 26.dp, end = 26.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     host.details.forEach { (label, value) ->
@@ -369,25 +400,21 @@ fun MenuDialog(host: MenuHost) {
                     }
                 }
             }
-            host.items.forEachIndexed { index, item ->
-                ActionButton(
-                    item.label,
-                    item.icon,
-                    onClick = {
-                        host.dismiss()
-                        item.action()
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onFocusChanged { if (it.hasFocus) chosen = index }
-                        .then(if (index == 0) Modifier.focusRequester(first) else Modifier),
-                )
+            // The sides and ends are padded inside, for the choice with focus to grow into.
+            Row(
+                (if (host.details.isEmpty()) Modifier.weight(1f, fill = false).verticalScroll(remember(host.serial) { ScrollState(0) }) else Modifier)
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                for (column in host.items.indices.chunked(rows)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) { column.forEach { Choice(it) } }
+                }
             }
         }
     }
     LaunchedEffect(host.serial) {
         delay(50)
-        runCatching { first.requestFocus() }
+        runCatching { choices.first().requestFocus() }
     }
 }
 
