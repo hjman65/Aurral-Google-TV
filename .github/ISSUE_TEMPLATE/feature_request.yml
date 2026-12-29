@@ -1,0 +1,17 @@
+name: Feature request
+description: Suggest something new, or a change to how Aurral TV works
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: Say what you want to do and what gets in the way today, if anything does.
+    validations:
+      required: true
+
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+      description: For example, how Aurral Pocket, Aurral's web app or another music app does it. Screenshots help.

@@ -1,0 +1,63 @@
+name: Bug report
+description: Something in Aurral TV is broken or doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting this. If you can, first check that the bug still happens on the [latest release](https://github.com/hjman65/Aurral-Google-TV/releases/latest).
+
+        Issues are public: leave out passwords, pairing codes, proxy headers and your server's address. Report security problems [privately](https://github.com/hjman65/Aurral-Google-TV/security/advisories/new) instead.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Also say what you expected instead. If the app showed an error, include its exact words. You can drag in a photo or video of the TV.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can I make it happen?
+      description: The steps from opening the app, and whether it happens every time or only sometimes.
+      placeholder: |
+        1. Open Library → Albums
+        2. Hold OK on an album and choose Play next
+        3. ...
+    validations:
+      required: true
+
+  - type: input
+    id: app-version
+    attributes:
+      label: Aurral TV version
+      description: On the TV, under Settings → About.
+      placeholder: 0.6.7
+    validations:
+      required: true
+
+  - type: input
+    id: server-version
+    attributes:
+      label: Aurral server version
+      description: Shown in the same place. Leave it empty if you can't sign in.
+
+  - type: input
+    id: device
+    attributes:
+      label: TV or streaming box
+      description: The model, and the Android version if you know it (in the TV's own Settings → System → About).
+      placeholder: NVIDIA SHIELD TV Pro, Android 11
+    validations:
+      required: true
+
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+      description: |
+        For sound problems: the song's format (such as FLAC 24/96), and what the sound goes through (TV speakers, soundbar, receiver, Bluetooth).
+        For connection problems: whether you use a reverse proxy, Cloudflare Access, Tailscale or single sign-on.
+        For phone control: the version of Aurral Pocket.

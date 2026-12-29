@@ -1,0 +1,9 @@
+# Blank issues stay on, for questions and anything the forms don't fit.
+blank_issues_enabled: true
+contact_links:
+  - name: Problem with the Aurral server or web app
+    url: https://github.com/lklynet/aurral/issues
+    about: If it also happens in Aurral's web app, report it to the Aurral project.
+  - name: Problem with Aurral Pocket
+    url: https://github.com/dylfrancis/aurral-pocket/issues
+    about: Problems in the phone app itself belong to the Aurral Pocket project.
