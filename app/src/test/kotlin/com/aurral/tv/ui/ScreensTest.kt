@@ -223,6 +223,59 @@ class ScreensTest {
         assertTrue("went to ${tops.min()} and back to ${tops.last()}", tops.last() - tops.min() < 3f)
     }
 
+    /** The number of the album in focus, counted from the first in the Library. */
+    private fun albumInFocus() = Regex("album (\\d+)").find(focused().orEmpty())?.groupValues?.get(1)?.toInt()
+
+    @Test fun `a letter far down a large Library is there at once, and the albums before it too`() {
+        server.albums = 4_000
+        openLibrary("Albums", steps = 0)
+        waitForText(server.albumTitle(0))
+        press(Key.DirectionDown, times = 2)
+        compose.waitUntil(10_000) { albumInFocus() != null }
+        press(Key.DirectionRight, times = 12)
+        val asked = server.requests.size
+        // The strip starts on A, the letter the list is at.
+        press(Key.DirectionDown, times = 'N' - 'A')
+        press(Key.DirectionCenter)
+        waitForFocus(server.albumTitle(2_000))
+        assertTrue("${server.requests.size - asked} requests", server.requests.size - asked < 40)
+        assertFalse(headerShows())
+
+        press(Key.DirectionDown)
+        val row = albumInFocus()!! - 2_000
+        press(Key.DirectionUp)
+        // Past where the first pages read began, row by row and without leaving the list.
+        for (up in 1..60) {
+            press(Key.DirectionUp)
+            compose.waitUntil("row $up above the letter, not ${focused()}", 10_000) { albumInFocus() == 2_000 - up * row }
+        }
+        assertFalse(headerShows())
+    }
+
+    @Test fun `the Library opens at its top again after a letter`() {
+        server.albums = 4_000
+        openLibrary("Albums", steps = 0)
+        waitForText(server.albumTitle(0))
+        press(Key.DirectionDown, times = 2)
+        press(Key.DirectionRight, times = 12)
+        press(Key.DirectionDown, times = 'Z' - 'A')
+        press(Key.DirectionCenter)
+        compose.waitUntil(10_000) { focused()?.startsWith("Z album") == true }
+        // An album and back comes back to it.
+        val album = focused()!!
+        press(Key.DirectionCenter)
+        compose.waitUntil(10_000) { focused() != album }
+        back()
+        waitForFocus(album.take("Z album 0000".length))
+        // Up from the strip's top goes to the sort button and the tab above it; coming back to Albums starts over.
+        press(Key.DirectionRight, times = 12)
+        press(Key.DirectionUp, times = 28)
+        waitForFocus("Genres")
+        for (tab in 1..6) if (focused() != "Albums") press(Key.DirectionLeft)
+        waitForFocus("Albums")
+        waitForText(server.albumTitle(0))
+    }
+
     @Test fun `a mistyped address is explained`() {
         open(user = null)
         waitForText("Connect to your server")
