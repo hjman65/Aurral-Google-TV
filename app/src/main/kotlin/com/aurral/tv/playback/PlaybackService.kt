@@ -269,6 +269,7 @@ class PlaybackService : MediaSessionService() {
             val song = MediaItems.track(player.currentMediaItem)
             val skipped = failedSongs.skip(problem)
             if (skipped && song != null) aurralApp.toaster.show("Skipped “${song.title}”. ${problem.song}")
+            aurralApp.noteProblem(if (skipped) "${problem.song} Skipped it." else "${problem.song} The music stopped here.", song)
         }
 
         /** A converted stream that failed plays the original file instead. */
@@ -278,6 +279,7 @@ class PlaybackService : MediaSessionService() {
             val track = MediaItems.track(item) ?: return false
             MediaItems.conversionFailed = true
             val app = aurralApp
+            app.noteProblem("Your server couldn't convert it. Played the original file.", track)
             val position = player.currentPosition
             player.replaceMediaItem(
                 player.currentMediaItemIndex,
@@ -294,6 +296,7 @@ class PlaybackService : MediaSessionService() {
             val app = aurralApp
             if (track.streamPath == null || MediaItems.isFlacCopy(item)) return false
             if (app.store.session.value?.hasFeature("streamFlac") != true) return false
+            app.noteProblem("This TV couldn't play the file. Played Aurral's FLAC copy.", track)
             val position = player.currentPosition
             player.replaceMediaItem(
                 player.currentMediaItemIndex,

@@ -153,7 +153,7 @@ class AppStoreTest {
 }
 
 /** Preferences held in memory. */
-private class MemoryPrefs : SharedPreferences {
+internal class MemoryPrefs : SharedPreferences {
     val values = HashMap<String, Any?>()
 
     override fun getAll(): Map<String, *> = values

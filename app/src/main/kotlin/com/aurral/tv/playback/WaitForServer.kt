@@ -71,6 +71,7 @@ class WaitForServer(private val app: AurralTvApp, private var player: Player) : 
     private fun hold() {
         waiting?.cancel()
         app.waitingForServer.value = true
+        app.noteProblem("Lost the connection to your server. Waited for it to come back.")
         val since = SystemClock.elapsedRealtime()
         waiting = scope.launch {
             delay(1_000)
@@ -79,6 +80,7 @@ class WaitForServer(private val app: AurralTvApp, private var player: Player) : 
                 losses = 0
                 if (SystemClock.elapsedRealtime() - since > GIVE_UP_MS) {
                     // Music starting by itself hours later would startle whoever is there.
+                    app.noteProblem("Your server stayed away for ${GIVE_UP_MS / 60_000} minutes, so the music was paused.")
                     player.pause()
                     return@launch
                 }

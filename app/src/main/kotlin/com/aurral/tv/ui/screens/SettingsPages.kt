@@ -57,6 +57,7 @@ fun SettingsPageScreen(route: Route.SettingsPage) {
         PAGE_IDLE -> IdlePage()
         PAGE_HOME -> HomeRowsPage()
         PAGE_SERVER -> ServerPage()
+        PAGE_PROBLEMS -> ProblemsPage()
         PAGE_LICENCES -> LicencesPage()
         else -> EmptyView("This setting isn't in this version of the app")
     }

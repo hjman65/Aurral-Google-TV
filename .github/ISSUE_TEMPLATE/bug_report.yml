@@ -58,6 +58,7 @@ body:
     attributes:
       label: Anything else?
       description: |
+        For songs that won't play: a photo of Settings → Recent problems on the TV, if your version has it.
         For sound problems: the song's format (such as FLAC 24/96), and what the sound goes through (TV speakers, soundbar, receiver, Bluetooth).
         For connection problems: whether you use a reverse proxy, Cloudflare Access, Tailscale or single sign-on.
         For phone control: the version of Aurral Pocket.
