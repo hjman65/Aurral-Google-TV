@@ -39,7 +39,7 @@ internal fun ProblemsPage() {
             return@SettingsList
         }
         item("clear") {
-            SettingRow("Clear the list", "problems:clear", onClick = { app.problems.clear(owner) }, icon = Icons.Close, primary = true)
+            SettingRow("Clear the list", "problems:clear", onClick = { app.problems.clear(owner) }, icon = Icons.Close)
         }
         itemsIndexed(problems) { index, problem ->
             SettingRow(
@@ -48,6 +48,8 @@ internal fun ProblemsPage() {
                 onClick = null,
                 value = whenOf(problem, context),
                 body = problem.text,
+                // Not "Clear the list": a second press of OK would wipe it.
+                primary = index == 0,
             )
         }
         item("note") { SettingsNote("The last problems, kept on this TV only. For a bug report on GitHub, add a photo of this page.") }
