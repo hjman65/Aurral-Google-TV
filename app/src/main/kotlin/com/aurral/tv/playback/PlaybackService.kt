@@ -54,6 +54,7 @@ class PlaybackService : MediaSessionService() {
     private lateinit var songs: SongCache
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var waitForServer: WaitForServer
+    private lateinit var failedSongs: FailedSongs
     private val fallback = FormatFallback()
     /** What each player hands to Android. The next song's starts before that song is the current one. */
     private val outputs = HashMap<ExoPlayer, String>()
@@ -67,6 +68,9 @@ class PlaybackService : MediaSessionService() {
         songs = SongCache(app, dataSource)
         player = newPlayer(ownsFocus = true)
         waitForServer = WaitForServer(app, player).also { it.start() }
+        failedSongs = FailedSongs(player) {
+            app.toaster.show("The last ${FailedSongs.MOST} songs wouldn't play, so the music stopped.")
+        }.also { it.start() }
         player.addListener(fallback)
 
         val mix = VolumeMix(player)
@@ -131,6 +135,7 @@ class PlaybackService : MediaSessionService() {
         player = next
         next.addListener(fallback)
         waitForServer.moveTo(next)
+        failedSongs.moveTo(next)
         session?.player = next
         reporter?.moveTo(next)
         remote?.moveTo(next)
@@ -153,6 +158,7 @@ class PlaybackService : MediaSessionService() {
         leveler?.stop()
         remote?.stop()
         waitForServer.stop()
+        failedSongs.stop()
         session?.run {
             player.release()
             release()
@@ -235,8 +241,8 @@ class PlaybackService : MediaSessionService() {
      * Some TVs have no decoder for a file's codec, ALAC most often. Aurral can
      * serve a FLAC copy instead, which every Android decoder plays. A lost
      * connection waits for the server. Anything else that fails skips to the
-     * next song rather than stopping the music. None of
-     * this calls play(), so a paused queue stays paused.
+     * next song rather than stopping the music, unless several in a row do.
+     * None of this calls play(), so a paused queue stays paused.
      */
     private inner class FormatFallback : Player.Listener {
         override fun onTracksChanged(tracks: Tracks) {
@@ -258,7 +264,7 @@ class PlaybackService : MediaSessionService() {
             if (waitForServer.handles(error)) return
             if (playOriginal()) return
             if (decoding && useFlacCopy()) return
-            player.skipFailedSong()
+            failedSongs.skip()
         }
 
         /** A converted stream that failed plays the original file instead. */
