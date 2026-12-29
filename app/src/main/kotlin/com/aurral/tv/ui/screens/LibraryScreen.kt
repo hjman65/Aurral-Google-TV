@@ -342,8 +342,10 @@ private fun <T> WithAlphabet(
                         if (Alphabet.letterOf(nameOf(list.items[index])) != letter) {
                             app.toaster.show(nothingUnder(letter, if (sort.sort == "artist") "artists" else noun))
                         }
+                        // More may be read in before these while the list scrolls, which moves the index but not the place.
+                        val place = list.first + index
                         scrollTo(index)
-                        target.intValue = list.first + index
+                        target.intValue = place
                         released()
                         // The item takes focus once the list has placed it.
                         repeat(10) {
