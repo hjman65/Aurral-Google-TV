@@ -319,6 +319,8 @@ class ScreensTest {
     private fun askToDelete() {
         longPress()
         waitForText("Delete from server")
+        // The menu shows a moment before its first choice has focus.
+        compose.waitUntil("the menu to have focus, not ${focused()}", 10_000) { focused() in setOf("Play", "Play next") }
         for (row in 1..15) if (focused() != "Delete from server") press(Key.DirectionDown)
         press(Key.DirectionCenter)
         waitForFocus("Keep it")

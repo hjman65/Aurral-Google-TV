@@ -272,6 +272,14 @@ fun BoxScope.ToastHost(toaster: Toaster) {
 private fun KeyEvent.isSelectKey() =
     key == Key.DirectionCenter || key == Key.Enter || key == Key.NumPadEnter || key == Key.ButtonA
 
+/** For a dialog's first item. The dialog's window can take a while to be laid out on a busy TV, and refuses focus until then. */
+private suspend fun FocusRequester.requestFocusOnceShown() {
+    repeat(100) {
+        delay(50)
+        if (runCatching { requestFocus() }.getOrDefault(false)) return
+    }
+}
+
 /** One choice of a long-press menu. */
 data class MenuItem(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector?, val action: () -> Unit)
 
@@ -413,8 +421,7 @@ fun MenuDialog(host: MenuHost) {
         }
     }
     LaunchedEffect(host.serial) {
-        delay(50)
-        runCatching { choices.first().requestFocus() }
+        choices.first().requestFocusOnceShown()
     }
 }
 
@@ -444,7 +451,6 @@ private fun PromptDialog(host: MenuHost, prompt: MenuHost.Prompt) {
         }
     }
     LaunchedEffect(prompt) {
-        delay(50)
-        runCatching { field.requestFocus() }
+        field.requestFocusOnceShown()
     }
 }
