@@ -21,6 +21,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
@@ -130,6 +131,8 @@ class AuthInterceptor(private val session: () -> Session?) : Interceptor {
 
 fun defaultHttpClient(userAgent: String, session: () -> Session?): OkHttpClient =
     OkHttpClient.Builder()
+        // Enough for the lookups behind a jump to a letter to go out together; five by default.
+        .dispatcher(Dispatcher().apply { maxRequestsPerHost = 16 })
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .addInterceptor { chain ->

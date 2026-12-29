@@ -319,6 +319,7 @@ private fun <T> WithAlphabet(
     var finding by remember(list) { mutableStateOf(false) }
     val descending = sort.direction == "desc"
     val show = (sort.sort == "name" || sort.sort == "artist") && (list.total ?: list.items.size) > 24
+    val placeOf = { letter: Char -> { items: List<T> -> Alphabet.indexOf(items.map(nameOf), letter, descending) } }
     Box(Modifier.fillMaxSize()) {
         content(remember(list, show) { Letters(show, list, here, target, focus) })
         if (show) {
@@ -327,17 +328,18 @@ private fun <T> WithAlphabet(
                 descending = descending,
                 finding = finding,
                 list = focus,
-                onJump = { letter ->
+                onJump = { letter, released ->
                     scope.launch {
                         finding = true
                         val index = try {
-                            list.find(app.scope) { items -> Alphabet.indexOf(items.map(nameOf), letter, descending) }
+                            list.find(app.scope, placeOf(letter))
                         } finally {
                             finding = false
                         }
                         if (index == null) return@launch
                         scrollTo(index)
                         target.intValue = list.first + index
+                        released()
                         // The item takes focus once the list has placed it.
                         repeat(10) {
                             withFrameNanos {}
@@ -345,6 +347,8 @@ private fun <T> WithAlphabet(
                         }
                     }
                 },
+                onOpen = { list.survey(app.scope) },
+                onRest = { letter -> list.prepare(app.scope, placeOf(letter)) },
                 modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp, top = 12.dp, bottom = 27.dp),
             )
         }

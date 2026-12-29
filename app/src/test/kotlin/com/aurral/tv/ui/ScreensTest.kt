@@ -252,6 +252,23 @@ class ScreensTest {
         assertFalse(headerShows())
     }
 
+    @Test fun `OK held on a letter until the jump is done doesn't open the album`() {
+        server.albums = 4_000
+        openLibrary("Albums", steps = 0)
+        waitForText(server.albumTitle(0))
+        press(Key.DirectionDown, times = 2)
+        press(Key.DirectionRight, times = 12)
+        press(Key.DirectionDown, times = 'N' - 'A')
+        compose.onAllNodes(isFocused()).onLast().performKeyInput { keyDown(Key.DirectionCenter) }
+        waitForText(server.albumTitle(2_000))
+        compose.waitForIdle()
+        compose.onAllNodes(isFocused()).onLast().performKeyInput { keyUp(Key.DirectionCenter) }
+        waitForFocus(server.albumTitle(2_000))
+        compose.waitForIdle()
+        Thread.sleep(300)
+        waitForFocus(server.albumTitle(2_000))
+    }
+
     @Test fun `the Library opens at its top again after a letter`() {
         server.albums = 4_000
         openLibrary("Albums", steps = 0)

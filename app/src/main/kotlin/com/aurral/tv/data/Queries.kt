@@ -19,6 +19,8 @@ import com.aurral.tv.ui.LocalApi
 import com.aurral.tv.ui.LocalApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -27,6 +29,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import androidx.lifecycle.repeatOnLifecycle
 
@@ -153,8 +156,12 @@ private const val RETRY_MS = 5_000L
 /** How many pages are asked for together when many are read. */
 private const val PAGES_AT_ONCE = 6
 
-/** How many places in a list are looked at together to find a letter. */
-private const val PLACES_AT_ONCE = 5
+/**
+ * How many places in a list are looked at together to find a letter, and
+ * between how many pages it is enough to know it is, as those are then read.
+ */
+internal const val PLACES_AT_ONCE = 16
+private const val PAGES_LOOKED_THROUGH = 4
 
 /** How many items are kept loaded beyond the ones on screen, and how many pages are read at once for that. */
 private const val ITEMS_AHEAD = 300
@@ -212,6 +219,26 @@ class Paged<T>(
 
     private var job: Job? = null
 
+    /** Whether [job] is reading again what is here, rather than more. */
+    private var reloading = false
+
+    /**
+     * What was read to find places in the list: the items that pages start with,
+     * and the pages around the place looked for last. Nothing here is on screen,
+     * and a change in the Library drops it.
+     */
+    private val starts = Asked<T?> { peek?.invoke((it - 1) * pageSize) }
+    private val around = Asked(fetch)
+
+    /** Goes up when what was read may no longer be so. */
+    private var version = 0
+
+    private fun outdated() {
+        version += 1
+        starts.clear()
+        around.clear()
+    }
+
     /** Set when the Library has changed since this list was read; it is read again when it next shows. */
     var stale = false
 
@@ -228,7 +255,9 @@ class Paged<T>(
         // Whatever is being read now sees to it once done, so the two don't mix.
         if (loading) return
         loading = true
+        reloading = true
         stale = false
+        outdated()
         job = scope.launch {
             var failed = false
             try {
@@ -263,6 +292,7 @@ class Paged<T>(
                 stale = true
             } finally {
                 loading = false
+                reloading = false
             }
             if (!stale) return@launch
             if (!failed) reload(scope)
@@ -286,6 +316,7 @@ class Paged<T>(
     /** Goes back to the start of the list, as for a screen opened anew. */
     suspend fun restart(scope: CoroutineScope) {
         job?.cancelAndJoin()
+        outdated()
         forget()
         loadMore(scope)
     }
@@ -308,62 +339,111 @@ class Paged<T>(
     suspend fun find(scope: CoroutineScope, place: (List<T>) -> Int?): Int? = scope.async { locate(scope, place) }.await()
 
     private suspend fun locate(scope: CoroutineScope, place: (List<T>) -> Int?): Int? {
-        while (loading) {
-            job?.join()
-            yield()
-        }
-        val here = place(items)
-        // The first item here can be past what is looked for, when there are others before it.
-        if (here != null && (here > 0 || atStart)) return here
-        if (here == null && !hasMore && error == null) return items.lastIndex.takeIf { it >= 0 }
-        val pages = total?.let { (it + pageSize - 1) / pageSize }
-        if (peek == null || pages == null) return loadUntil(scope, place)
-        loading = true
-        job = currentCoroutineContext()[Job]
-        try {
-            val found = pageOf(pages, peek, place)
-            val from = (found - 1).coerceAtLeast(1)
-            val to = (found + 3).coerceIn(from, pages.coerceAtLeast(from))
-            // Next to what is here already, only the rest is read, and nothing is let go.
-            val joins = from in firstPage..page + 1
-            val start = if (joins) page + 1 else from
-            val results = coroutineScope { (start..to).map { async { fetch(it) } }.awaitAll() }
-            if (!joins) {
-                forget()
-                firstPage = from
-                page = from - 1
-                first = (from - 1) * pageSize
+        while (true) {
+            known(place)?.let { return it }
+            val pages = pages
+            if (peek == null || pages == null) {
+                while (loading) {
+                    job?.join()
+                    yield()
+                }
+                return loadUntil(scope, place)
             }
-            append(results)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e("Aurral", "Finding a place in a list failed", e)
-            return null
-        } finally {
-            loading = false
+            val asked = version
+            val window: IntRange
+            val read: Map<Int, PageResult<T>>
+            try {
+                window = window(scope, pages, place)
+                read = around.all(scope, window)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("Aurral", "Finding a place in a list failed", e)
+                return null
+            }
+            // More of the part being left isn't worth waiting for.
+            while (loading) {
+                if (reloading) job?.join() else job?.cancelAndJoin()
+                yield()
+            }
+            // The Library changed meanwhile, so what was read is no longer so.
+            if (version != asked) continue
+            known(place)?.let { return it }
+            // Next to what is here already, nothing is let go.
+            if (window.first !in firstPage..page + 1) {
+                forget()
+                firstPage = window.first
+                page = window.first - 1
+                first = (window.first - 1) * pageSize
+            } else if (error != null) {
+                hasMore = true
+            }
+            append(window.filter { it > page }.map(read::getValue))
+            around.clear()
+            val index = place(items) ?: items.lastIndex.takeIf { it >= 0 }
+            if (stale) reload(scope)
+            return index
         }
-        val index = place(items) ?: items.lastIndex.takeIf { it >= 0 }
-        // The Library changed meanwhile.
-        if (stale) reload(scope)
-        return index
     }
 
-    /** The page, of [pages], that what [place] looks for starts in, or right after. */
-    private suspend fun pageOf(pages: Int, peek: suspend (Int) -> T?, place: (List<T>) -> Int?): Int {
+    /** Where [place] is in [items], or null when it isn't in this part of the list. */
+    private fun known(place: (List<T>) -> Int?): Int? {
+        val here = place(items)
+        return when {
+            // The first item here can be past what is looked for, when there are others before it.
+            here != null -> here.takeIf { it > 0 || atStart }
+            !hasMore && error == null -> items.lastIndex.takeIf { it >= 0 }
+            else -> null
+        }
+    }
+
+    private val pages: Int? get() = total?.let { (it + pageSize - 1) / pageSize }
+
+    /**
+     * Gets ready for a jump that may come: looks at what pages through the list
+     * start with, some places only.
+     */
+    fun survey(scope: CoroutineScope) {
+        if (peek != null) pages?.let { places(1, it + 1).forEach { page -> starts.ask(scope, page) } }
+    }
+
+    /** Reads the pages around where [place] is, for a jump there to have them at once. */
+    suspend fun prepare(scope: CoroutineScope, place: (List<T>) -> Int?): Unit =
+        withContext(scope.coroutineContext.minusKey(Job)) {
+            val pages = pages
+            if (peek == null || pages == null || known(place) != null) return@withContext
+            try {
+                around.all(scope, window(scope, pages, place))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The jump itself tries again.
+                Log.w("Aurral", "Reading ahead of a jump failed", e)
+            }
+        }
+
+    /** The pages, of [pages], that what [place] looks for is in, with one more before them. */
+    private suspend fun window(scope: CoroutineScope, pages: Int, place: (List<T>) -> Int?): IntRange {
+        // It starts in one of these pages, or with the one after them.
         var from = 1
         var to = pages + 1
-        while (to - from > 1) {
-            val before = to - from
-            val count = minOf(PLACES_AT_ONCE, before - 1)
-            val asked = (1..count).map { from + it * before / (count + 1) }
-            val starts = coroutineScope { asked.map { async { peek((it - 1) * pageSize) } }.awaitAll() }
-            asked.zip(starts) { at, item ->
-                if (item != null) if (place(listOf(item)) == null) from = maxOf(from, at) else to = minOf(to, at)
+        while (to - from > PAGES_LOOKED_THROUGH) {
+            val asked = places(from, to)
+            val found = starts.all(scope, asked)
+            for (at in asked) {
+                val item = found[at]
+                // Nothing there means the list has become shorter.
+                if (item != null && place(listOf(item)) == null) from = at else { to = at; break }
             }
-            if (to - from == before) break
         }
-        return from
+        return (from - 1).coerceAtLeast(1)..to.coerceAtMost(pages)
+    }
+
+    /** The pages to look at the start of, evenly between [from] and [to]. */
+    private fun places(from: Int, to: Int): List<Int> {
+        val pages = to - from
+        val count = minOf(PLACES_AT_ONCE, (pages - 1) / PAGES_LOOKED_THROUGH)
+        return (1..count).map { from + it * pages / (count + 1) }
     }
 
     private suspend fun loadUntil(scope: CoroutineScope, place: (List<T>) -> Int?): Int? {
@@ -440,6 +520,26 @@ class Paged<T>(
                 delay(retryMs)
             }
         }
+    }
+
+    /** Things read once by page and kept, for more than one to wait for. */
+    private class Asked<V>(private val read: suspend (page: Int) -> V) {
+        private val answers = HashMap<Int, Deferred<Result<V>>>()
+
+        /** Reads the one for [page], unless that is done or under way. One that failed is read again. */
+        @OptIn(ExperimentalCoroutinesApi::class)
+        fun ask(scope: CoroutineScope, page: Int): Deferred<Result<V>> {
+            answers[page]?.takeUnless { it.isCancelled || it.isCompleted && it.getCompleted().isFailure }?.let { return it }
+            return scope.async { runCatching { read(page) } }.also { answers[page] = it }
+        }
+
+        /** Those for [pages], together. Throws when one fails. */
+        suspend fun all(scope: CoroutineScope, pages: Iterable<Int>): Map<Int, V> {
+            val asked = pages.associateWith { ask(scope, it) }
+            return asked.mapValues { it.value.await().getOrThrow() }
+        }
+
+        fun clear() = answers.clear()
     }
 
     private fun read(scope: CoroutineScope, pages: suspend () -> Unit) {

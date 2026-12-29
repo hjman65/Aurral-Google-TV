@@ -2,6 +2,7 @@ package com.aurral.tv.data
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -92,6 +93,10 @@ class PagedTest {
             PageResult((0 until size).drop((page - 1) * 10).take(10), hasMore = page * 10 < size, total = size)
         }
 
+        fun prepare(target: Int) = runBlocking {
+            list.prepare(this) { items -> items.indexOfFirst { it >= target }.takeIf { it >= 0 } }
+        }
+
         /** Jumps to the first album numbered [target] or more, and gives the album landed on. */
         fun jump(target: Int): Int? = runBlocking {
             list.find(this) { items -> items.indexOfFirst { it >= target }.takeIf { it >= 0 } }
@@ -104,10 +109,48 @@ class PagedTest {
         albums.pages = 0
         assertEquals(3_777, albums.jump(3_777))
         assertTrue("${albums.pages} pages", albums.pages <= 6)
-        // Three rounds of eight for 400 pages.
+        // Two rounds for 400 pages.
         assertTrue("${albums.peeks} looks", albums.peeks <= 24)
         assertFalse(albums.list.atStart)
         assertEquals("each album knows its place", albums.list.items.first(), albums.list.first)
+    }
+
+    @Test fun `a letter paused on is there with nothing more to read`() {
+        val albums = Albums()
+        runBlocking { albums.list.loadMore(this) }
+        runBlocking { albums.list.survey(this) }
+        assertEquals("only looks", 1, albums.pages)
+        assertTrue("${albums.peeks} looks", albums.peeks in 1..16)
+        albums.prepare(3_777)
+        assertEquals("the list on screen stays", (0..9).toList(), albums.list.items.toList())
+        val (pages, peeks) = albums.pages to albums.peeks
+        assertTrue("$pages pages", pages <= 7)
+        assertEquals(3_777, albums.jump(3_777))
+        assertEquals(pages to peeks, albums.pages to albums.peeks)
+    }
+
+    @Test fun `a jump doesn't wait for more of the part it leaves`() {
+        val albums = Albums()
+        runBlocking { albums.list.loadMore(this) }
+        albums.prepare(3_000)
+        albums.gate = CompletableDeferred()
+        runBlocking {
+            albums.list.loadMore(this)
+            yield()
+            assertTrue(albums.list.loading)
+            assertEquals(3_000, withTimeout(5_000) { albums.list.find(this) { items -> items.indexOfFirst { it >= 3_000 }.takeIf { it >= 0 } } }?.let { albums.list.items[it] })
+        }
+        assertFalse(albums.list.loading)
+        assertEquals(albums.list.items.first(), albums.list.first)
+    }
+
+    @Test fun `what was read for a jump isn't used once the Library has changed`() {
+        val albums = Albums()
+        runBlocking { albums.list.loadMore(this) }
+        albums.prepare(3_000)
+        albums.size = 2_000
+        runBlocking { albums.list.reload(this) }
+        assertEquals(1_999, albums.jump(3_000))
     }
 
     @Test fun `every place can be jumped to, from anywhere`() {
@@ -135,7 +178,8 @@ class PagedTest {
         runBlocking { albums.list.loadMore(this, pages = 3) }
         assertEquals(42, albums.jump(42))
         assertTrue(albums.list.atStart)
-        assertEquals((0..79).toList(), albums.list.items.toList())
+        assertEquals((0..albums.list.items.last()).toList(), albums.list.items.toList())
+        assertTrue("${albums.pages} pages", albums.pages <= 9)
     }
 
     @Test fun `scrolling back up reads the pages before, to the very start`() {

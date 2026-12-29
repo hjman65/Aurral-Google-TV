@@ -13,11 +13,13 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -38,11 +40,20 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.aurral.tv.core.Alphabet
 import com.aurral.tv.ui.AurralColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+
+/** How long the remote stays on a letter before its part of the list is read: longer than going past it takes. */
+private const val REST_MS = 200L
 
 /**
  * The alphabet down the right of a list sorted by name. Right from the list
  * lands on the letter the list is at, Up and Down pick another, and OK goes
  * there. Left goes back to [list]. It is one stop for the remote, not 27.
+ * [onJump] is to wait for OK to be released before it moves focus: an album
+ * that has focus by then would take the release for a press, and open.
+ * [onOpen] tells when the remote comes to the strip, and [onRest] when it
+ * stays on a letter for a moment, for what a jump needs to be read already.
  */
 @Composable
 fun AlphabetStrip(
@@ -50,13 +61,22 @@ fun AlphabetStrip(
     descending: Boolean,
     finding: Boolean,
     list: FocusRequester,
-    onJump: (Char) -> Unit,
+    onJump: (Char, released: suspend () -> Unit) -> Unit,
+    onOpen: () -> Unit,
+    onRest: suspend (Char) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val letters = remember(descending) { if (descending) Alphabet.letters.reversed() else Alphabet.letters }
     var focused by remember { mutableStateOf(false) }
     var picked by remember { mutableIntStateOf(0) }
+    var held by remember { mutableStateOf(false) }
     val here = letters.indexOf(current)
+    LaunchedEffect(focused) { if (focused) onOpen() }
+    LaunchedEffect(focused, picked, letters) {
+        if (!focused) return@LaunchedEffect
+        delay(REST_MS)
+        onRest(letters[picked])
+    }
     Column(
         modifier
             .width(24.dp)
@@ -65,6 +85,7 @@ fun AlphabetStrip(
             .onFocusChanged {
                 if (it.isFocused && !focused) picked = here.coerceAtLeast(0)
                 focused = it.isFocused
+                if (!focused) held = false
             }
             .focusProperties { left = list }
             .onKeyEvent { event ->
@@ -75,7 +96,8 @@ fun AlphabetStrip(
                     Key.DirectionDown -> { if (down && picked < letters.lastIndex) picked += 1; true }
                     Key.DirectionRight -> true
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                        if (down && event.nativeKeyEvent.repeatCount == 0 && !finding) onJump(letters[picked])
+                        held = down
+                        if (down && event.nativeKeyEvent.repeatCount == 0 && !finding) onJump(letters[picked]) { snapshotFlow { held }.first { !it } }
                         true
                     }
                     else -> false
