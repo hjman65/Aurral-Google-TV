@@ -182,6 +182,29 @@ class ApiClientTest {
             .forEach { expected -> server.takeRequest().let { assertEquals(expected, "${it.method} ${it.url.encodedPath}") } }
     }
 
+    @Test fun `songs and albums are deleted with their files`() = runTest {
+        val api = AurralApi(http, base())
+        repeat(2) { server.enqueue(MockResponse(body = """{"success":true}""")) }
+        api.deleteTrack("7")
+        api.deleteAlbum("3")
+        assertEquals("DELETE /api/library/tracks/7", server.takeRequest().let { "${it.method} ${it.url.encodedPath}" })
+        val album = server.takeRequest()
+        assertEquals("DELETE /api/library/albums/3", "${album.method} ${album.url.encodedPath}")
+        assertEquals("true", album.url.queryParameter("deleteFiles"))
+    }
+
+    @Test fun `who may delete, and what`() {
+        assertFalse(User().canDeleteSongs || User().canDeleteAlbums)
+        assertTrue(User(role = "admin").let { it.canDeleteSongs && it.canDeleteAlbums })
+        assertTrue(User(permissions = Permissions(deleteTrack = true)).let { it.canDeleteSongs && !it.canDeleteAlbums })
+        assertTrue(User(permissions = Permissions(deleteAlbum = true)).let { it.canDeleteSongs && it.canDeleteAlbums })
+        val file = TrackFile("1", albumId = "3", available = true)
+        fun song(vararg sources: String) = LibTrack("7", files = listOf(file), sources = sources.toList()).toTrack()
+        assertTrue(song().isDeletable && song("aurral").isDeletable && song("aurral", "readonly").isDeletable)
+        assertFalse(song("readonly").isDeletable)
+        assertFalse("nothing to delete", LibTrack("7").toTrack().isDeletable)
+    }
+
     @Test fun `only the owner or an admin manages a playlist`() {
         val playlist = StaticPlaylist("p", ownerUserId = 1, importSource = ImportSource("spotify", syncEnabled = true))
         assertTrue(playlist.isSynced)

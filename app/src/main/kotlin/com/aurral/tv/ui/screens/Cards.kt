@@ -60,6 +60,7 @@ fun AlbumCard(
                         }
                     }.takeIf { actions.canRequestAnything() },
                     MenuItem("About", Icons.Info) { actions.aboutAlbum(album) },
+                    actions.deleteAlbumItem(album.id, album.displayTitle, album.albumArtist, album.managed),
                 ),
             )
         },

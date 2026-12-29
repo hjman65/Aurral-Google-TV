@@ -387,6 +387,19 @@ class AurralApi(
     suspend fun album(albumId: String): LibAlbum? =
         library("albums", pageSize = 1, albumId = albumId, availableOnly = false).albums.firstOrNull()
 
+    /**
+     * Deletes a song's files on the server, for everyone there. Aurral won't
+     * download it again. Refused with a 409 when it is only in a read-only folder.
+     */
+    suspend fun deleteTrack(trackId: String) {
+        call("DELETE", "library/tracks/${urlSegment(trackId)}")
+    }
+
+    /** The same for an album. Without its files gone too, the next scan would bring it back. */
+    suspend fun deleteAlbum(albumId: String) {
+        call("DELETE", "library/albums/${urlSegment(albumId)}", mapOf("deleteFiles" to true))
+    }
+
     /** Every album of one Library artist. */
     suspend fun artistAlbums(artistId: String): Pair<LibArtist?, List<LibAlbum>> {
         val albums = mutableListOf<LibAlbum>()

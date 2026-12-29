@@ -102,6 +102,17 @@ class AurralTvApp : Application(), SingletonImageLoader.Factory {
         libraryChanges.value += 1
     }
 
+    /** Goes up when songs or albums were deleted, for screens that otherwise keep what they read. */
+    val libraryDeletions = MutableStateFlow(0)
+
+    /** The same after songs or albums were deleted, which may also have been in searches and playlists. */
+    fun libraryDeleted() {
+        _api.value?.let { api -> listOf("search", "artist/popular/").forEach { cache.invalidate("${api.serverUrl}|$it") } }
+        libraryDeletions.value += 1
+        libraryChanged()
+        playlistsChanged()
+    }
+
     /** Goes up when the server has taken a play, so Home reads Recently played again. */
     val playsTaken = MutableStateFlow(0)
 

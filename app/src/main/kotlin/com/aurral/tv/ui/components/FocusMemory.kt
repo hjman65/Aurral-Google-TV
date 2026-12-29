@@ -14,6 +14,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -95,6 +96,27 @@ class FocusMemory(var key: String?) {
 
     /** Where focus goes back to from the menu: the item the listener was on, or the primary one if they never chose. */
     internal val back: FocusRequester? get() = if (given != null) primary ?: last else last ?: primary
+
+    /**
+     * Moves focus off the item under [key], which is about to go, to one like
+     * it beside it; else Android would look for something, and open the side
+     * menu. [inPlace] says the items after it move up under other keys, as in a
+     * numbered list, so only the one before stays as it is.
+     */
+    fun stepAside(key: String, inPlace: Boolean, move: (FocusDirection) -> Boolean) {
+        if (this.key != key || focused != key) return
+        val from = last ?: return
+        val kind = key.substringBeforeLast(':')
+        val ways = if (inPlace) listOf(FocusDirection.Up) else listOf(FocusDirection.Right, FocusDirection.Left, FocusDirection.Down, FocusDirection.Up)
+        for (way in ways) {
+            move(way)
+            if (this.key != key && this.key?.substringBeforeLast(':') == kind) return
+            runCatching { from.requestFocus() }
+        }
+        // The only one: the screen starts again on its first item.
+        startOver()
+        primary?.let { first -> claimPrimary { first.requestFocus() } }
+    }
 
     /** Has the primary item take focus again, as on a first visit. */
     fun startOver() {

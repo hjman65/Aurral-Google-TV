@@ -4,6 +4,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
 import com.aurral.tv.AurralTvApp
 import com.aurral.tv.core.LibrarySource
 import com.aurral.tv.core.AurralApi
@@ -19,6 +21,8 @@ import com.aurral.tv.core.toTrack
 import com.aurral.tv.data.friendly
 import com.aurral.tv.playback.MediaItems
 import com.aurral.tv.playback.PlayerController
+import com.aurral.tv.ui.components.FocusMemory
+import com.aurral.tv.ui.components.LocalFocusMemory
 import com.aurral.tv.ui.components.MenuHost
 import com.aurral.tv.ui.components.MenuItem
 import com.aurral.tv.ui.nav.Navigator
@@ -39,6 +43,8 @@ class Actions(
     private val player: PlayerController,
     private val nav: Navigator,
     private val menu: MenuHost,
+    private val memory: FocusMemory? = null,
+    private val moveFocus: (FocusDirection) -> Boolean = { false },
 ) {
     fun toast(text: String) = app.toaster.show(text)
 
@@ -243,6 +249,7 @@ class Actions(
             if (track.libraryArtistId != null || track.artistMbid != null) add(MenuItem("Go to artist", Icons.Person) { openArtist(track) })
             if (index >= 0 && list.size > 1) add(MenuItem("Play from here", Icons.Play) { play(list, index, source = source) })
             add(MenuItem("About", Icons.Info) { about(track) })
+            if (track.isDeletable && session.user?.canDeleteSongs == true) add(MenuItem("Delete from server", Icons.Delete) { deleteTrack(track) })
         }
         menu.show("${track.title} · ${track.artist}", items)
     }
@@ -258,6 +265,56 @@ class Actions(
                 MenuItem("Add to queue", Icons.Queue) { launch("Couldn't queue it.") { player.enqueue(load(api)); toast("Added to queue: $title") } },
                 MenuItem("Add to playlist", Icons.Playlists) { addToPlaylist(title, load) }.takeIf { canAdd && canEditPlaylists },
             ) + extra,
+        )
+    }
+
+    // ------------------------------------------------------------ deleting
+
+    /** Asks first, as there is no way back. */
+    private fun deleteTrack(track: Track) {
+        val id = track.libraryTrackId ?: return
+        confirmDelete(track.title, "song", listOf("Song" to "${track.title} · ${track.artist}")) {
+            api.deleteTrack(id)
+            player.removeSongs { it.libraryTrackId == id }
+        }
+    }
+
+    /** For an album's long-press menu. Null when this account can't delete it, or Aurral doesn't look after its files. */
+    fun deleteAlbumItem(albumId: String, title: String, artist: String?, managed: Boolean? = null): MenuItem? {
+        if (managed == false || session.user?.canDeleteAlbums != true) return null
+        return MenuItem("Delete from server", Icons.Delete) {
+            launch("Couldn't read the album.") {
+                val songs = api.albumTracks(albumId)
+                val ids = songs.map { it.id }.toSet()
+                val about = listOf("Album" to listOfNotNull(title, artist).joinToString(" · "), "Songs" to songs.size.toString())
+                confirmDelete(title, "album", about) {
+                    api.deleteAlbum(albumId)
+                    player.removeSongs { it.playedFromAlbumId == albumId || it.libraryTrackId in ids }
+                }
+            }
+        }
+    }
+
+    private fun confirmDelete(title: String, kind: String, about: List<Pair<String, String>>, delete: suspend () -> Unit) {
+        val at = memory?.key
+        menu.show(
+            "Delete this $kind from your server?",
+            listOf(
+                MenuItem("Keep it", null) {},
+                MenuItem("Delete $kind", Icons.Delete) {
+                    launch("Couldn't delete $title.") {
+                        delete()
+                        // Now Playing keeps its buttons whatever is deleted.
+                        if (at != null && !at.startsWith("np:")) memory.stepAside(at, inPlace = NUMBERED.any(at::startsWith), moveFocus)
+                        toast("Deleted $title")
+                        app.libraryDeleted()
+                    }
+                },
+            ),
+            about + listOf(
+                "Files" to "Deleted for everyone who uses this server. This can't be undone.",
+                "Afterwards" to "Aurral won't download it again by itself.",
+            ),
         )
     }
 
@@ -370,8 +427,13 @@ fun rememberActions(): Actions {
     val player = LocalPlayer.current
     val nav = LocalNavigator.current
     val menu = LocalMenu.current
-    return remember(app, api, session, player, nav, menu) { Actions(app, api, session, player, nav, menu) }
+    val memory = LocalFocusMemory.current
+    val focus = LocalFocusManager.current
+    return remember(app, api, session, player, nav, menu, memory, focus) { Actions(app, api, session, player, nav, menu, memory, focus::moveFocus) }
 }
+
+/** What the focus keys of numbered lists start with. */
+private val NUMBERED = listOf("albumtrack:", "playlisttrack:", "browsetrack:", "artist:popular:")
 
 /** What is known of a song's file, as label and value rows. */
 internal fun fileDetails(track: Track): List<Pair<String, String>> = buildList {

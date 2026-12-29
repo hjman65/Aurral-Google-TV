@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -125,6 +126,8 @@ fun SearchScreen() {
     val field = remember { FocusRequester() }
     val mic = remember { FocusRequester() }
 
+    val deletions by app.libraryDeletions.collectAsState()
+
     // The Library is searched on every character. The wider catalog, which asks
     // a service on the internet, waits for a moment's pause.
     LaunchedEffect(api) {
@@ -133,7 +136,8 @@ fun SearchScreen() {
         var shown = 0 // Which character's results are on screen, so a slow older answer can't replace a newer one.
         var lastCatalog: CatalogSearch? = null
         val running = ArrayDeque<Job>()
-        snapshotFlow { text.value.trim() }.collectLatest { q ->
+        // Searched again once something was deleted, which may be among the results.
+        snapshotFlow { text.value.trim() to deletions }.collectLatest { (q, _) ->
             val turn = ++typed
             if (q.isEmpty()) {
                 shown = turn
@@ -279,7 +283,11 @@ fun SearchScreen() {
                             artwork = album.coverUrl,
                             onClick = { nav.push(Route.Album(albumId = album.libraryId, title = album.title, artist = album.artistName)) },
                             onLongClick = {
-                                actions.collectionMenu(album.title, load = { api -> api.albumTracks(album.libraryId).map { it.toTrack(albumId = album.libraryId) } })
+                                actions.collectionMenu(
+                                    album.title,
+                                    load = { api -> api.albumTracks(album.libraryId).map { it.toTrack(albumId = album.libraryId) } },
+                                    extra = listOfNotNull(actions.deleteAlbumItem(album.libraryId, album.title, album.artistName)),
+                                )
                             },
                             focusKey = "search:album:${album.libraryId}",
                         )

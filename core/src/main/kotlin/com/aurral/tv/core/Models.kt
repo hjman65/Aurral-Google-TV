@@ -23,6 +23,8 @@ data class Permissions(
     val changeMonitoring: Boolean = false,
     val accessSettings: Boolean = false,
     val accessPlaylists: Boolean = false,
+    val deleteAlbum: Boolean = false,
+    val deleteTrack: Boolean = false,
 )
 
 @Serializable
@@ -36,6 +38,9 @@ data class User(
     val canRequest: Boolean get() = isAdmin || permissions.addAlbum
     val canChangeMonitoring: Boolean get() = isAdmin || permissions.changeMonitoring
     val canOpenPlaylists: Boolean get() = isAdmin || permissions.accessPlaylists
+    val canDeleteAlbums: Boolean get() = isAdmin || permissions.deleteAlbum
+    /** Aurral takes either permission for a song. */
+    val canDeleteSongs: Boolean get() = canDeleteAlbums || permissions.deleteTrack
 }
 
 /** Body of `GET /api/health/bootstrap`, the contract's public entry point. */
@@ -98,6 +103,8 @@ data class LibAlbum(
     val monitored: Boolean = false,
     val userFavorite: Boolean = false,
     val coverUrl: String? = null,
+    /** Whether Aurral looks after the album's files, and so can delete them. Null when it doesn't say. */
+    val managed: Boolean? = null,
 ) {
     val displayTitle: String get() = title ?: "Unknown album"
     val year: String? get() = releaseDate?.take(4)?.takeIf { it.isNotBlank() }
@@ -145,6 +152,8 @@ data class LibTrack(
     val files: List<TrackFile> = emptyList(),
     val available: Boolean = false,
     val userFavorite: Boolean = false,
+    /** Where its files are: `aurral` for its own folder, `readonly` for one it only reads. */
+    val sources: List<String> = emptyList(),
 )
 
 @Serializable
