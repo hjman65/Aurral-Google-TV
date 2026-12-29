@@ -54,6 +54,7 @@ class PlaybackService : MediaSessionService() {
     private lateinit var songs: SongCache
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var waitForServer: WaitForServer
+    private lateinit var failedSongs: FailedSongs
     private val fallback = FormatFallback()
     /** What each player hands to Android. The next song's starts before that song is the current one. */
     private val outputs = HashMap<ExoPlayer, String>()
@@ -67,6 +68,7 @@ class PlaybackService : MediaSessionService() {
         songs = SongCache(app, dataSource)
         player = newPlayer(ownsFocus = true)
         waitForServer = WaitForServer(app, player).also { it.start() }
+        failedSongs = FailedSongs(player) { problems -> app.toaster.show(SongProblem.whyStopped(problems)) }.also { it.start() }
         player.addListener(fallback)
 
         val mix = VolumeMix(player)
@@ -131,6 +133,7 @@ class PlaybackService : MediaSessionService() {
         player = next
         next.addListener(fallback)
         waitForServer.moveTo(next)
+        failedSongs.moveTo(next)
         session?.player = next
         reporter?.moveTo(next)
         remote?.moveTo(next)
@@ -153,6 +156,7 @@ class PlaybackService : MediaSessionService() {
         leveler?.stop()
         remote?.stop()
         waitForServer.stop()
+        failedSongs.stop()
         session?.run {
             player.release()
             release()
@@ -235,8 +239,8 @@ class PlaybackService : MediaSessionService() {
      * Some TVs have no decoder for a file's codec, ALAC most often. Aurral can
      * serve a FLAC copy instead, which every Android decoder plays. A lost
      * connection waits for the server. Anything else that fails skips to the
-     * next song rather than stopping the music. None of
-     * this calls play(), so a paused queue stays paused.
+     * next song rather than stopping the music, unless several in a row do.
+     * None of this calls play(), so a paused queue stays paused.
      */
     private inner class FormatFallback : Player.Listener {
         override fun onTracksChanged(tracks: Tracks) {
@@ -246,6 +250,10 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val problem = SongProblem.of(error, MediaItems.track(player.currentMediaItem)?.isPreview == true)
+            // The screen gets the error without what caused it, so it is told here.
+            aurralApp.songProblem = problem
+            aurralApp.failedEntry = player.currentMediaItem?.let(MediaItems::entryId)
             val decoding = error.errorCode in setOf(
                 PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
                 PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
@@ -258,7 +266,9 @@ class PlaybackService : MediaSessionService() {
             if (waitForServer.handles(error)) return
             if (playOriginal()) return
             if (decoding && useFlacCopy()) return
-            player.skipFailedSong()
+            val song = MediaItems.track(player.currentMediaItem)
+            val skipped = failedSongs.skip(problem)
+            if (skipped && song != null) aurralApp.toaster.show("Skipped “${song.title}”. ${problem.song}")
         }
 
         /** A converted stream that failed plays the original file instead. */

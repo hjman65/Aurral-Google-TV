@@ -65,6 +65,9 @@ class PlayerController(private val context: Context) : Player.Listener {
     var error by mutableStateOf<String?>(null)
         private set
 
+    /** The entry [error] is about. */
+    private var failedEntry: String? = null
+
     /** Goes up at every jump within the queue or a song, wherever it was asked for. */
     var jumps by mutableIntStateOf(0)
         private set
@@ -113,20 +116,14 @@ class PlayerController(private val context: Context) : Player.Listener {
     override fun onEvents(player: Player, events: Player.Events) {
         sync(timeline = events.contains(Player.EVENT_TIMELINE_CHANGED))
         if (events.contains(Player.EVENT_POSITION_DISCONTINUITY)) jumps += 1
-        if (error == CONNECTION_LOST && player.playbackState == Player.STATE_READY) error = null
+        // Another song is up, or this one plays after all, as once the server is back or play is pressed again.
+        val entry = player.currentMediaItem?.let(MediaItems::entryId)
+        if (error != null && (entry != failedEntry || player.playbackState == Player.STATE_READY)) error = null
     }
 
     override fun onPlayerError(error: PlaybackException) {
-        // A preview is a clip Aurral looks up on Deezer; not found means Deezer has none.
-        val preview = MediaItems.track(controller?.currentMediaItem)?.isPreview == true
-        val notFound = (error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode == 404
-        this.error = when (error.errorCode) {
-            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS if preview && notFound -> "No preview of this song was found."
-            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "The server wouldn't send that song."
-            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> CONNECTION_LOST
-            else -> "Couldn't play that song."
-        }
+        failedEntry = context.aurralApp.failedEntry
+        this.error = (context.aurralApp.songProblem ?: SongProblem.OTHER).song
     }
 
     /** The audio the player is decoding for the current song, if it has started. */
@@ -267,8 +264,6 @@ class PlayerController(private val context: Context) : Player.Listener {
         context.aurralApp.queueOrder.clear()
     }
 }
-
-private const val CONNECTION_LOST = "Lost the connection to the server."
 
 /** The playing position, read twice a second while the caller is on screen. */
 @Composable
