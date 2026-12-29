@@ -13,6 +13,7 @@ import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
@@ -250,6 +251,45 @@ class ScreensTest {
             compose.waitUntil("row $up above the letter, not ${focused()}", 10_000) { albumInFocus() == 2_000 - up * row }
         }
         assertFalse(headerShows())
+    }
+
+    /** Presses [key] with only [frames] drawn between presses, as when it is held on a busy TV. */
+    private fun hold(key: Key, times: Int, frames: Int) {
+        compose.mainClock.autoAdvance = false
+        repeat(times) {
+            compose.onRoot().performKeyInput { keyDown(key); keyUp(key) }
+            repeat(frames) { compose.mainClock.advanceTimeByFrame() }
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+    }
+
+    @Test fun `holding Down or Up keeps to the column, a row for each press`() {
+        server.albums = 4_000
+        openLibrary("Albums", steps = 0)
+        waitForText(server.albumTitle(0))
+        press(Key.DirectionDown, times = 2)
+        compose.waitUntil(10_000) { albumInFocus() != null }
+        press(Key.DirectionLeft)
+        val left = albumInFocus()!!
+        press(Key.DirectionRight)
+        assertEquals("in the second column", 1, albumInFocus()!! - left)
+        press(Key.DirectionDown)
+        val row = albumInFocus()!! - 1
+        press(Key.DirectionUp)
+        var at = 1
+        for (frames in listOf(3, 1, 0, 2, 0, 1)) {
+            hold(Key.DirectionDown, times = 8, frames)
+            at += 8 * row
+            compose.waitUntil("album $at with $frames frames a press, not ${focused()}", 10_000) { albumInFocus() == at }
+            // The rows after are read in by then, however fast this computer is.
+            Thread.sleep(150)
+        }
+        for (frames in listOf(3, 1, 0, 2, 0, 1)) {
+            hold(Key.DirectionUp, times = 7, frames)
+            at -= 7 * row
+            compose.waitUntil("album $at with $frames frames a press, not ${focused()}", 10_000) { albumInFocus() == at }
+        }
     }
 
     @Test fun `letters are found on a slow server, one after another`() {
