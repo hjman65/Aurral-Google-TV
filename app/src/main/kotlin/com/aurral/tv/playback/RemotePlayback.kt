@@ -108,6 +108,8 @@ class RemotePlayback(private val app: AurralTvApp, private var player: ExoPlayer
                 }
         }
         scope.launch { app.store.settings.map { it.autoplay }.distinctUntilChanged().collect { publish() } }
+        // The wait can end without the player changing, as when another takes over in a crossfade.
+        scope.launch { app.waitingForServer.collect { publish() } }
         scope.launch {
             // The others count the seconds themselves; this keeps them from drifting.
             while (isActive) {
@@ -211,7 +213,9 @@ class RemotePlayback(private val app: AurralTvApp, private var player: ExoPlayer
         val start = if (window.isEmpty()) 0 else window.first
         val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }?.toDouble()
             ?: entryIds.getOrNull(index)?.let { encoded[it] }?.track?.durationMs ?: 0.0
-        val loading = player.playWhenReady && player.playbackState == Player.STATE_BUFFERING
+        // While it waits for the server the player has an error, but the TV carries on by itself.
+        val waiting = app.waitingForServer.value
+        val loading = waiting || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
         val state = ConnectState(
             revision = revision,
             windowStart = start,
@@ -225,7 +229,10 @@ class RemotePlayback(private val app: AurralTvApp, private var player: ExoPlayer
             isShuffleEnabled = app.queueOrder.shuffled,
             repeatMode = repeatMode(),
             autoplayEnabled = app.store.settings.value.autoplay,
-            playbackError = player.playerError?.let { "Couldn't play that song." },
+            playbackError = when {
+                waiting -> "Waiting for your server."
+                else -> player.playerError?.let { if (WaitForServer.isConnectionLost(it)) "Couldn't reach your server." else "Couldn't play that song." }
+            },
         )
         val message = if (stale) ConnectMessages.state(state, part?.songs.orEmpty(), part?.order.orEmpty()) else ConnectMessages.state(state)
         if (socket.send(message) && stale) sent = Sent(revision, app.queueOrder.shuffled, window)
@@ -273,7 +280,9 @@ class RemotePlayback(private val app: AurralTvApp, private var player: ExoPlayer
                 // A song still loading counts as playing, as its button shows.
                 val playing = player.playWhenReady &&
                     (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
-                if (!playing) player.playOn() else if (command.type == "toggle_play_pause") player.pause()
+                // So does waiting for the server, though play asks it again at once.
+                val pauses = command.type == "toggle_play_pause" && (playing || app.waitingForServer.value)
+                if (pauses) player.pause() else if (!playing) player.playOn()
             }
             "pause" -> player.pause()
             "next" -> if (player.hasNextMediaItem()) {

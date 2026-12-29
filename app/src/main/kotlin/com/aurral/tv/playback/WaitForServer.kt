@@ -109,17 +109,18 @@ class WaitForServer(private val app: AurralTvApp, private var player: Player) : 
         waiting = null
     }
 
-    private fun isConnectionLost(error: PlaybackException): Boolean = when (error.errorCode) {
-        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> true
-        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
-            (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode in GATEWAY_ERRORS
-        else -> false
-    }
+    companion object {
+        private const val MOST_LOSSES = 3
+        private const val GIVE_UP_MS = 10 * 60_000L
+        private val GATEWAY_ERRORS = setOf(502, 503, 504)
 
-    private companion object {
-        const val MOST_LOSSES = 3
-        const val GIVE_UP_MS = 10 * 60_000L
-        val GATEWAY_ERRORS = setOf(502, 503, 504)
+        /** Whether [error] is about the server, or the way to it, rather than the song. */
+        fun isConnectionLost(error: PlaybackException): Boolean = when (error.errorCode) {
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> true
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+                (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode in GATEWAY_ERRORS
+            else -> false
+        }
     }
 }
