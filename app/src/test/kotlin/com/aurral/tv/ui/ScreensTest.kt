@@ -44,7 +44,7 @@ class ScreensTest {
 
     private val server = PretendAurral()
     private val app = ApplicationProvider.getApplicationContext<AurralTvApp>()
-    private val ana = server.session("ana", 1)
+    private var ana = server.session("ana", 1)
     private val ben = server.session("ben", 2)
     private var scenario: ActivityScenario<MainActivity>? = null
 
@@ -267,6 +267,107 @@ class ScreensTest {
             compose.waitUntil("an album under $letter, not ${focused()}", 10_000) { focused()?.startsWith("$letter album") == true }
             at = letter
         }
+    }
+
+    /** Holds OK on what has focus, for its menu. */
+    private fun longPress() {
+        compose.onAllNodes(isFocused()).onLast().performKeyInput { keyDown(Key.DirectionCenter); advanceEventTime(1_200); keyUp(Key.DirectionCenter) }
+        compose.waitForIdle()
+    }
+
+    /** From an item's menu to the question about deleting it. */
+    private fun askToDelete() {
+        longPress()
+        waitForText("Delete from server")
+        for (row in 1..15) if (focused() != "Delete from server") press(Key.DirectionDown)
+        press(Key.DirectionCenter)
+        waitForFocus("Keep it")
+    }
+
+    private fun delete(kind: String) {
+        askToDelete()
+        press(Key.DirectionDown)
+        waitForFocus("Delete $kind")
+        press(Key.DirectionCenter)
+    }
+
+    private fun openLibraryAsAdmin(tab: String, steps: Int) {
+        server.role = "admin"
+        ana = server.session("ana", 1)
+        openLibrary(tab, steps)
+    }
+
+    @Test fun `deleting an album asks first, and focus goes to the one beside it`() {
+        openLibraryAsAdmin("Albums", steps = 0)
+        waitForText("Album 1")
+        press(Key.DirectionDown, times = 2)
+        waitForFocus("Album 2")
+        askToDelete()
+        press(Key.DirectionCenter)
+        waitForFocus("Album 2")
+        assertEquals("kept", emptyList<String>(), server.deleted)
+
+        delete("album")
+        waitForFocus("Album 3")
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Album 2")).fetchSemanticsNodes().isEmpty() }
+        waitForFocus("Album 3")
+        assertEquals(listOf("albums/2"), server.deleted)
+    }
+
+    @Test fun `deleted songs leave the Library, and focus stays among the rest`() {
+        openLibraryAsAdmin("Songs", steps = 2)
+        waitForText("Song 1")
+        press(Key.DirectionDown, times = 3)
+        val song = focused()!!
+        val number = Regex("Song (\\d+)").find(song)!!.groupValues[1]
+        delete("song")
+        compose.waitUntil(10_000) { "tracks/$number" in server.deleted }
+        compose.waitUntil("another song, not ${focused()}", 10_000) { focused()?.let { it.contains("Song") && it != song } == true }
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Song $number")).fetchSemanticsNodes().isEmpty() }
+        assertTrue(focused(), focused()!!.contains("Song"))
+    }
+
+    @Test fun `deleting songs on an album keeps focus on the album's page`() {
+        openLibraryAsAdmin("Albums", steps = 0)
+        waitForText("Album 1")
+        press(Key.DirectionDown, times = 2)
+        press(Key.DirectionCenter)
+        waitForFocus("Play")
+        waitForText("Song 3")
+        press(Key.DirectionDown, times = 3)
+        waitForFocus("Song 3")
+        delete("song")
+        waitForFocus("Song 2")
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Song 3")).fetchSemanticsNodes().isEmpty() }
+        waitForFocus("Song 2")
+        // The first, with only the buttons above it.
+        press(Key.DirectionUp)
+        waitForFocus("Song 1")
+        delete("song")
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Song 1")).fetchSemanticsNodes().isEmpty() }
+        waitForFocus("Play")
+        assertEquals(listOf("tracks/3", "tracks/1"), server.deleted)
+    }
+
+    @Test fun `a delete the server refuses says why and changes nothing`() {
+        server.refuseDelete = true
+        openLibraryAsAdmin("Albums", steps = 0)
+        waitForText("Album 1")
+        press(Key.DirectionDown, times = 2)
+        waitForFocus("Album 2")
+        delete("album")
+        waitForText("This file is in a read-only folder.")
+        waitForFocus("Album 2")
+    }
+
+    @Test fun `an account that may not delete isn't offered it`() {
+        openLibrary("Albums", steps = 0)
+        waitForText("Album 1")
+        press(Key.DirectionDown, times = 2)
+        waitForFocus("Album 2")
+        longPress()
+        waitForText("Add to queue")
+        assertTrue(compose.onAllNodes(hasText("Delete from server")).fetchSemanticsNodes().isEmpty())
     }
 
     /** Picks [letter] with none under it, and gives the message that shows. */

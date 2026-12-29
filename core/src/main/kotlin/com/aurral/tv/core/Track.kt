@@ -41,7 +41,12 @@ data class Track(
     val favoriteId: String? = null,
     /** A flow or playlist can opt out of listening history. */
     val reportPlays: Boolean = true,
+    /** Set for a file Aurral only reads, in a folder it doesn't look after or on a friend's server. */
+    val readOnly: Boolean = false,
 ) {
+    /** Whether Aurral may have a file of it to delete. */
+    val isDeletable: Boolean get() = libraryTrackId != null && streamPath != null && !readOnly
+
     val isPreview: Boolean get() = streamPath == null
     val isPlayable: Boolean get() = streamPath != null || previewUrl != null
 
@@ -101,6 +106,7 @@ fun LibTrack.toTrack(album: LibAlbum? = null, albumId: String? = album?.id ?: st
         libraryAlbumId = albumId,
         libraryArtistId = libraryArtistId ?: album?.artistId,
         favoriteId = identityKey?.let { favoriteEntityId("song", it) },
+        readOnly = sources.isNotEmpty() && "aurral" !in sources,
     )
 }
 

@@ -247,6 +247,12 @@ class PlayerController(private val context: Context) : Player.Listener {
         if (queueIndex in 0 until c.mediaItemCount && queueIndex != c.currentMediaItemIndex) c.removeMediaItem(queueIndex)
     }
 
+    /** Takes every song [gone] picks out of the queue. When the one playing goes, the next plays. */
+    fun removeSongs(gone: (Track) -> Boolean) {
+        val c = controller ?: return
+        for (at in c.mediaItemCount - 1 downTo 0) if (MediaItems.track(c.getMediaItemAt(at))?.let(gone) == true) c.removeMediaItem(at)
+    }
+
     /** Moves an entry still to come to [to], which stays after the current song. */
     fun move(from: Int, to: Int) {
         val c = take() ?: return

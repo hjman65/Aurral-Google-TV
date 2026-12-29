@@ -24,6 +24,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.aurral.tv.core.LibAlbum
@@ -77,6 +80,9 @@ fun ArtistScreen(route: Route.Artist) {
     val popular = if (mbid != null) query("artist/popular/$mbid", staleMs = 10 * 60_000) { api ->
         api.withoutMissingPreviews(api.artistPreview(mbid, route.name).map { it.toTrack(route.name, mbid) })
     } else null
+    val deletions by LocalApp.current.libraryDeletions.collectAsState()
+    val deletionsSeen = remember { deletions }
+    LaunchedEffect(deletions) { if (deletions != deletionsSeen) popular?.refresh() }
     val similar = if (mbid != null) query("artist/similar/$mbid", staleMs = 10 * 60_000) { api -> api.similarArtists(mbid) } else null
 
     if (lib == null) {
