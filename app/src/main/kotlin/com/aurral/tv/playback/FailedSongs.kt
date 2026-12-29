@@ -53,6 +53,13 @@ class FailedSongs(private var player: Player, private val onStopped: () -> Unit)
         if (isPlaying) heardFrom = player.currentPosition else noteHeard()
     }
 
+    /** A song skipped after it was heard counts too. The player is already on the next one, so its place comes from here. */
+    override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+        if (reason != Player.DISCONTINUITY_REASON_SEEK) return
+        noteHeard(oldPosition.positionMs)
+        heardFrom = if (player.isPlaying) newPosition.positionMs else null
+    }
+
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         // Going on by itself means the song before played to its end.
         if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) inARow = 0
@@ -60,9 +67,9 @@ class FailedSongs(private var player: Player, private val onStopped: () -> Unit)
     }
 
     /** A moment's sound isn't enough: a broken file can start and then fail. */
-    private fun noteHeard() {
+    private fun noteHeard(position: Long = player.currentPosition) {
         val from = heardFrom ?: return
-        if (player.currentPosition - from >= HEARD_MS) inARow = 0
+        if (position - from >= HEARD_MS) inARow = 0
     }
 
     companion object {

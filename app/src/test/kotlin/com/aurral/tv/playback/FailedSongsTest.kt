@@ -44,11 +44,12 @@ class FailedSongsTest {
 
     @After fun release() = player.release()
 
-    private fun queue(songs: Int) {
+    private fun queue(songs: Int, onSecondError: () -> Unit = {}) {
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 errors += 1
                 failedSongs.skip()
+                if (errors == 2) onSecondError()
             }
         })
         player.setMediaItems((1..songs).map { MediaItem.fromUri("https://aurral.example/$it") })
@@ -124,12 +125,28 @@ class FailedSongsTest {
     }
 
     @Test fun `a song that played to its end starts the count again`() {
-        queue(songs = 5)
+        queue(songs = 5) { failedSongs.onMediaItemTransition(null, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) }
         player.prepare()
         player.play()
-        waitUntil("two songs failed") { errors == 2 }
-        failedSongs.onMediaItemTransition(null, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
         waitUntil("the music stopped") { stops == 1 }
         assertEquals(5, errors)
     }
+
+    /** Skips from [heardMs] into a song, after two that failed, then has the rest fail. Returns how many failed in all. */
+    private fun failuresAfterSkippingAt(heardMs: Long): Int {
+        fun at(ms: Long) = Player.PositionInfo(null, 0, null, null, 0, ms, ms, -1, -1)
+        queue(songs = 6) {
+            failedSongs.onIsPlayingChanged(true)
+            failedSongs.onPositionDiscontinuity(at(heardMs), at(0), Player.DISCONTINUITY_REASON_SEEK)
+            failedSongs.onMediaItemTransition(null, Player.MEDIA_ITEM_TRANSITION_REASON_SEEK)
+        }
+        player.prepare()
+        player.play()
+        waitUntil("the music stopped") { stops == 1 }
+        return errors
+    }
+
+    @Test fun `skipping a song that was heard starts the count again`() = assertEquals(5, failuresAfterSkippingAt(30_000))
+
+    @Test fun `skipping a song before it was heard doesn't`() = assertEquals(3, failuresAfterSkippingAt(200))
 }
