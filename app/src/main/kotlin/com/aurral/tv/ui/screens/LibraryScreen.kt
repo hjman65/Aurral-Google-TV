@@ -78,6 +78,7 @@ import com.aurral.tv.ui.components.EmptyView
 import com.aurral.tv.ui.components.ErrorView
 import com.aurral.tv.ui.components.Loading
 import com.aurral.tv.ui.components.LocalMenuEntryFocus
+import com.aurral.tv.ui.components.rememberGridKeys
 import com.aurral.tv.ui.components.MenuItem
 import com.aurral.tv.ui.components.ScreenPadding
 import com.aurral.tv.ui.components.ScreenTitle
@@ -425,6 +426,7 @@ private fun AlbumGrid(filter: ListFilter, genre: String? = null) {
         PageResult(result.albums, result.hasMore, result.total)
     }
     val state = rememberGridPlace(list)
+    val keys = rememberGridKeys(state) { list.first }
     LoadAhead(list, GRID_KEEPS_PLACE) { state.layoutInfo.visibleItemsInfo.run { (firstOrNull()?.index ?: 0)..(lastOrNull()?.index ?: 0) } }
     ReportScrolled(state) { list.atStart }
     val chrome = LocalLibraryChrome.current
@@ -437,6 +439,7 @@ private fun AlbumGrid(filter: ListFilter, genre: String? = null) {
             scrollTo = { state.scrollToItem(it) },
         ) { letters ->
             LazyVerticalGrid(
+                modifier = keys.grid,
                 columns = GridCells.Adaptive(170.dp),
                 state = state,
                 contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 12.dp, bottom = 48.dp),
@@ -445,7 +448,7 @@ private fun AlbumGrid(filter: ListFilter, genre: String? = null) {
             ) {
                 itemsIndexed(list.items, key = { _, album -> album.id }) { index, album ->
                     // In the Library the tabs above take first focus; a genre page starts on its first album.
-                    AlbumCard(album, "album:${album.id}", letters.item(index, state::inTopRow).reportRow(chrome, state, list.first + index), primary = genre != null && index == 0, width = Dp.Unspecified)
+                    AlbumCard(album, "album:${album.id}", letters.item(index, state::inTopRow).then(keys.item(index)).reportRow(chrome, state, list.first + index), primary = genre != null && index == 0, width = Dp.Unspecified)
                 }
             }
         }
@@ -462,12 +465,14 @@ private fun ArtistGrid(filter: ListFilter) {
         PageResult(result.artists, result.hasMore, result.total)
     }
     val state = rememberGridPlace(list)
+    val keys = rememberGridKeys(state) { list.first }
     LoadAhead(list, GRID_KEEPS_PLACE) { state.layoutInfo.visibleItemsInfo.run { (firstOrNull()?.index ?: 0)..(lastOrNull()?.index ?: 0) } }
     ReportScrolled(state) { list.atStart }
     val chrome = LocalLibraryChrome.current
     PagedState(list, if (filter.isDefault) "No artists yet" else "No artists match") {
         WithAlphabet(list, "artists", filter.sort, nameOf = { it.name.orEmpty() }, scrollTo = { state.scrollToItem(it) }) { letters ->
             LazyVerticalGrid(
+                modifier = keys.grid,
                 columns = GridCells.Adaptive(170.dp),
                 state = state,
                 contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 12.dp, bottom = 48.dp),
@@ -475,7 +480,7 @@ private fun ArtistGrid(filter: ListFilter) {
                 verticalArrangement = Arrangement.spacedBy(26.dp),
             ) {
                 itemsIndexed(list.items, key = { _, artist -> artist.id }) { index, artist ->
-                    LibArtistCard(artist, "artist:${artist.id}", letters.item(index, state::inTopRow).reportRow(chrome, state, list.first + index), primary = index == 0 && list.atStart, width = Dp.Unspecified)
+                    LibArtistCard(artist, "artist:${artist.id}", letters.item(index, state::inTopRow).then(keys.item(index)).reportRow(chrome, state, list.first + index), primary = index == 0 && list.atStart, width = Dp.Unspecified)
                 }
             }
         }
@@ -604,6 +609,7 @@ private fun GenreGrid() {
     }
     val data = genres.data
     val state = rememberLazyGridState()
+    val keys = rememberGridKeys(state)
     ReportScrolled(state)
     val chrome = LocalLibraryChrome.current
     when {
@@ -611,6 +617,7 @@ private fun GenreGrid() {
         data == null -> Loading()
         data.isEmpty() -> EmptyView("No genres yet", "Genres come from your files' tags.")
         else -> LazyVerticalGrid(
+            modifier = keys.grid,
             columns = GridCells.Adaptive(240.dp),
             state = state,
             contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 12.dp, bottom = 48.dp),
@@ -623,7 +630,7 @@ private fun GenreGrid() {
                     subtitle = "${genre.albums} albums · ${genre.tracks} songs",
                     icon = Icons.Library,
                     onClick = { nav.push(Route.Genre(genre.name)) },
-                    modifier = Modifier.width(240.dp).reportRow(chrome, state, index),
+                    modifier = Modifier.width(240.dp).then(keys.item(index)).reportRow(chrome, state, index),
                     focusKey = "genre:${genre.name}",
                     primary = index == 0,
                 )

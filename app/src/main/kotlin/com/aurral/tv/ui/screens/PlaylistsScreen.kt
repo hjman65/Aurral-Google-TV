@@ -36,6 +36,7 @@ import com.aurral.tv.ui.components.ActionButton
 import com.aurral.tv.ui.components.EmptyView
 import com.aurral.tv.ui.components.ErrorView
 import com.aurral.tv.ui.components.Loading
+import com.aurral.tv.ui.components.rememberGridKeys
 import com.aurral.tv.ui.components.MediaCard
 import com.aurral.tv.ui.components.MenuItem
 import com.aurral.tv.ui.components.ScreenPadding
@@ -129,9 +130,11 @@ internal fun PlaylistGrid() {
     val actions = rememberActions()
     RefreshOnPlaylistChange(mine)
     val state = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    val keys = rememberGridKeys(state)
     ReportScrolled(state)
     val chrome = LocalLibraryChrome.current
     LazyVerticalGrid(
+        modifier = keys.grid,
         columns = GridCells.Adaptive(170.dp),
         state = state,
         contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 12.dp, bottom = 48.dp),
@@ -141,7 +144,7 @@ internal fun PlaylistGrid() {
         item("new") {
             MediaCard(
                 title = "New playlist",
-                modifier = Modifier.reportRow(chrome, state, 0),
+                modifier = keys.item(0).reportRow(chrome, state, 0),
                 subtitle = if (playlists.isEmpty()) "Then hold OK on songs to add them" else null,
                 artwork = null,
                 width = Dp.Unspecified,
@@ -161,7 +164,7 @@ internal fun PlaylistGrid() {
                 onClick = { nav.push(Route.Playlist(playlist.id, playlist.name, isFlow = false)) },
                 onLongClick = { actions.playlistMenu(playlist) },
                 // One past New playlist, which comes first.
-                modifier = Modifier.reportRow(chrome, state, index + 1),
+                modifier = keys.item(index + 1).reportRow(chrome, state, index + 1),
                 focusKey = "pl:static:${playlist.id}",
                 primary = index == 0,
             )
