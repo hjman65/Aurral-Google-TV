@@ -153,6 +153,56 @@ class ScreensTest {
         waitForFocus(tab)
     }
 
+    /** Try again on the tab [steps] along, failing twice and then working: focus comes back to it, and then goes to [thenOn]. */
+    private fun tryAgain(steps: Int, thenShows: String, thenOn: String) {
+        // Playlists shows only to accounts allowed to open them.
+        server.role = "admin"
+        ana = server.session("ana", 1)
+        openLibrary("Albums", steps = 0)
+        waitForText("Album 1")
+        server.broken = true
+        press(Key.DirectionRight, times = steps)
+        waitForText("Try again")
+        for (key in listOf(Key.DirectionDown, Key.DirectionDown)) if (focused() != "Try again") press(key)
+        waitForFocus("Try again")
+        repeat(2) {
+            val asked = server.requests.size
+            press(Key.DirectionCenter)
+            compose.waitUntil(10_000) { server.requests.size > asked }
+            // Until the answer has shown: the button goes while it loads.
+            Thread.sleep(300)
+            compose.waitForIdle()
+            waitForFocus("Try again")
+        }
+        server.broken = false
+        press(Key.DirectionCenter)
+        waitForText(thenShows)
+        waitForFocus(thenOn)
+    }
+
+    @Test fun `trying Artists again keeps focus off the side menu`() = tryAgain(steps = 1, thenShows = "Artist 1", thenOn = "Artist 1")
+
+    @Test fun `trying Playlists again keeps focus off the side menu`() = tryAgain(steps = 3, thenShows = "New playlist", thenOn = "New playlist")
+
+    @Test fun `trying Genres again keeps focus off the side menu`() = tryAgain(steps = 4, thenShows = "Rock", thenOn = "Rock")
+
+    @Test fun `a page that loads by itself leaves focus in the side menu`() {
+        openLibrary("Albums", steps = 0)
+        server.broken = true
+        press(Key.DirectionRight, times = 4)
+        waitForFocus("Genres")
+        waitForText("Try again")
+        for (key in listOf(Key.DirectionDown, Key.DirectionDown)) if (focused() != "Try again") press(key)
+        waitForFocus("Try again")
+        press(Key.DirectionLeft)
+        waitForFocus("Library")
+        server.broken = false
+        compose.runOnUiThread { app.libraryChanges.value += 1 }
+        waitForText("Rock")
+        compose.waitForIdle()
+        waitForFocus("Library")
+    }
+
     /** Whether the Library's title and tabs show, rather than being folded away. */
     private fun headerShows() = compose.onAllNodes(hasText("Genres")).fetchSemanticsNodes().any { it.boundsInRoot.height > 1f }
 

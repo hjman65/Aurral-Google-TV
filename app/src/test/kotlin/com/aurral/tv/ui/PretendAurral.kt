@@ -33,6 +33,9 @@ class PretendAurral : AutoCloseable {
     val deleted = CopyOnWriteArrayList<String>()
     @Volatile var refuseDelete = false
 
+    /** Refuse to show the Library and playlists, as a server in trouble does. */
+    @Volatile var broken = false
+
     /** The album last played. */
     @Volatile var lastPlayed: Int? = null
 
@@ -44,6 +47,7 @@ class PretendAurral : AutoCloseable {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.url.encodedPath.removePrefix("/api")
                 requests += "${request.method} $path" to request.headers["Authorization"]?.removePrefix("Bearer ")
+                if (broken && (path.startsWith("/library") || path.startsWith("/playlists"))) return MockResponse(code = 500, body = """{"error":"broken"}""")
                 return answer(path, request)
             }
         }
@@ -85,8 +89,9 @@ class PretendAurral : AutoCloseable {
                 played -> albums.sortedBy { it != albums.getOrNull((lastPlayed ?: 0) - 1) }
                 else -> albums.filterIndexed { index, _ -> "albums/${index + 1}" !in deleted }
             }
-            json("""{"kind":"albums","page":1,"total":${shown.size},"hasMore":false,"albums":[${shown.joinToString()}]}""")
+            json("""{"kind":"albums","page":1,"total":${shown.size},"hasMore":false,"albums":[${shown.joinToString()}],"genres":[{"name":"Rock"}]}""")
         }
+        "/playlists/status" -> json("{}")
         // Aurral knows the album by its Library id, and otherwise files the play under none.
         "/play-events" -> {
             lastPlayed = Regex(""""albumId":"?(\d+)""").find(request.body?.utf8().orEmpty())?.groupValues?.get(1)?.toInt()

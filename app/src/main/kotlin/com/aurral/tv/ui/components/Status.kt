@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -43,6 +44,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -68,6 +70,7 @@ import androidx.tv.material3.Text
 import com.aurral.tv.data.friendly
 import com.aurral.tv.ui.AurralColors
 import com.aurral.tv.ui.Icons
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -94,6 +97,13 @@ fun Loading(modifier: Modifier = Modifier, label: String = "Loading…", holdFoc
 /** An error with a way to try again, which takes focus so the remote can reach it. */
 @Composable
 fun ErrorView(error: Throwable, onRetry: (() -> Unit)?, modifier: Modifier = Modifier) {
+    val memory = LocalFocusMemory.current
+    val before = remember { memory?.primary }
+    val scope = rememberCoroutineScope()
+    var focused by remember { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf<Job?>(null) }
+    // This goes away while it tries again, or once that worked, with the button in focus.
+    DisposableEffect(memory) { onDispose { if (focused) memory?.startOverFrom(before) } }
     Column(
         modifier.fillMaxSize().padding(ScreenPadding),
         verticalArrangement = Arrangement.Center,
@@ -102,7 +112,14 @@ fun ErrorView(error: Throwable, onRetry: (() -> Unit)?, modifier: Modifier = Mod
         Text(error.friendly(), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 640.dp))
         if (onRetry != null) {
             Spacer(Modifier.height(20.dp))
-            ActionButton("Try again", Icons.Refresh, onRetry, focusKey = "retry", primary = true)
+            ActionButton(
+                "Try again", Icons.Refresh, onRetry, focusKey = "retry", primary = true,
+                modifier = Modifier.onFocusChanged {
+                    // It loses focus just before it goes, too. That is told from the listener moving off by this scope having ended.
+                    leaving?.cancel()
+                    if (it.hasFocus) focused = true else if (focused) leaving = scope.launch { withFrameNanos {}; focused = false }
+                },
+            )
         }
     }
 }

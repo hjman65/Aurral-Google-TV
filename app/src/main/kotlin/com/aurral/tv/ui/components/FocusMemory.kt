@@ -128,6 +128,17 @@ class FocusMemory(var key: String?) {
         starts += 1
     }
 
+    /**
+     * For when the item with focus goes away: focus starts over, from [primary],
+     * the one there was before it. What comes in its place can still take it.
+     */
+    internal fun startOverFrom(primary: FocusRequester?) {
+        startOver()
+        this.primary = primary
+        // At once, before Android gives it to the side menu.
+        if (primary != null) claimPrimary { primary.requestFocus() }
+    }
+
     companion object {
         val saver: Saver<FocusMemory, String> = Saver(save = { it.key ?: "" }, restore = { FocusMemory(it.ifEmpty { null }) })
     }
