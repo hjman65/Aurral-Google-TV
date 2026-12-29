@@ -73,6 +73,9 @@ class AurralTvApp : Application(), SingletonImageLoader.Factory {
     /** What was wrong with the last song that failed, for Now Playing to say. */
     @Volatile var songProblem: SongProblem? = null
 
+    /** The queue entry [songProblem] is about. The player may have gone on to the next one by the time the screen hears of it. */
+    @Volatile var failedEntry: String? = null
+
     /** The phone or web player working this TV, for Now Playing to name; null once the TV's own remote takes over. */
     val controlledFrom = MutableStateFlow<RemoteController?>(null)
 

@@ -31,8 +31,8 @@ class FailedSongs(private var player: Player, private val onStopped: (List<SongP
         next.addListener(this)
     }
 
-    /** The current song failed with [problem] and nothing else can be done for it. */
-    fun skip(problem: SongProblem) {
+    /** The current song failed with [problem] and nothing else can be done for it. Returns whether the next song was gone on to. */
+    fun skip(problem: SongProblem): Boolean {
         noteHeard()
         heardFrom = null
         inARow += problem
@@ -44,11 +44,12 @@ class FailedSongs(private var player: Player, private val onStopped: (List<SongP
                 player.pause()
                 onStopped(problems)
             }
-            return
+            return false
         }
-        if (!player.hasNextMediaItem()) return
+        if (!player.hasNextMediaItem()) return false
         player.seekToNextMediaItem()
         player.prepare()
+        return true
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {

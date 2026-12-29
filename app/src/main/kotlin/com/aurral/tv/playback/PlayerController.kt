@@ -116,12 +116,13 @@ class PlayerController(private val context: Context) : Player.Listener {
     override fun onEvents(player: Player, events: Player.Events) {
         sync(timeline = events.contains(Player.EVENT_TIMELINE_CHANGED))
         if (events.contains(Player.EVENT_POSITION_DISCONTINUITY)) jumps += 1
-        // It plays after all, as once the server is back or play is pressed again.
-        if (error != null && player.playbackState == Player.STATE_READY && player.currentMediaItem?.let(MediaItems::entryId) == failedEntry) error = null
+        // Another song is up, or this one plays after all, as once the server is back or play is pressed again.
+        val entry = player.currentMediaItem?.let(MediaItems::entryId)
+        if (error != null && (entry != failedEntry || player.playbackState == Player.STATE_READY)) error = null
     }
 
     override fun onPlayerError(error: PlaybackException) {
-        failedEntry = controller?.currentMediaItem?.let(MediaItems::entryId)
+        failedEntry = context.aurralApp.failedEntry
         this.error = (context.aurralApp.songProblem ?: SongProblem.OTHER).song
     }
 

@@ -253,6 +253,7 @@ class PlaybackService : MediaSessionService() {
             val problem = SongProblem.of(error, MediaItems.track(player.currentMediaItem)?.isPreview == true)
             // The screen gets the error without what caused it, so it is told here.
             aurralApp.songProblem = problem
+            aurralApp.failedEntry = player.currentMediaItem?.let(MediaItems::entryId)
             val decoding = error.errorCode in setOf(
                 PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
                 PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
@@ -265,7 +266,9 @@ class PlaybackService : MediaSessionService() {
             if (waitForServer.handles(error)) return
             if (playOriginal()) return
             if (decoding && useFlacCopy()) return
-            failedSongs.skip(problem)
+            val song = MediaItems.track(player.currentMediaItem)
+            val skipped = failedSongs.skip(problem)
+            if (skipped && song != null) aurralApp.toaster.show("Skipped “${song.title}”. ${problem.song}")
         }
 
         /** A converted stream that failed plays the original file instead. */
