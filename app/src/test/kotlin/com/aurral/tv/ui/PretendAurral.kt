@@ -20,6 +20,9 @@ class PretendAurral : AutoCloseable {
     /** How many albums the Library has: from A to Z, a page at a time when there are more than six. */
     @Volatile var albums = 6
 
+    /** A letter none of those albums are under: they are under the next one, or the one before Z. */
+    @Volatile var missing: Char? = null
+
     /** How long each part of the Library takes to come, on a slow server. */
     @Volatile var slowMs = 0L
 
@@ -86,7 +89,7 @@ class PretendAurral : AutoCloseable {
     }
 
     /** As many albums under each letter, in order. */
-    fun albumTitle(index: Int): String = "${'A' + index * 26 / albums} album ${index.toString().padStart(4, '0')}"
+    fun albumTitle(index: Int): String = "${('A' + index * 26 / albums).let { if (it != missing) it else if (it == 'Z') 'Y' else it + 1 }} album ${index.toString().padStart(4, '0')}"
 
     private fun json(body: String) = MockResponse(body = body)
 

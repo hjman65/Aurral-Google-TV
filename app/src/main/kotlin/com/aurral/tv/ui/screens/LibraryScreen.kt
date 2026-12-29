@@ -306,6 +306,7 @@ private class Letters(val show: Boolean, val list: Paged<*>, val here: MutableIn
 @Composable
 private fun <T> WithAlphabet(
     list: Paged<T>,
+    noun: String,
     sort: Sort,
     nameOf: (T) -> String,
     scrollTo: suspend (Int) -> Unit,
@@ -337,6 +338,9 @@ private fun <T> WithAlphabet(
                             finding = false
                         }
                         if (index == null) return@launch
+                        if (Alphabet.letterOf(nameOf(list.items[index])) != letter) {
+                            app.toaster.show(nothingUnder(letter, if (sort.sort == "artist") "artists" else noun))
+                        }
                         scrollTo(index)
                         target.intValue = list.first + index
                         released()
@@ -354,6 +358,10 @@ private fun <T> WithAlphabet(
         }
     }
 }
+
+/** Says why a jump to [letter] landed on another one. */
+private fun nothingUnder(letter: Char, noun: String) =
+    if (letter == Alphabet.OTHER) "No $noun start with a number or symbol" else "No $noun under $letter"
 
 /** How many items Compose finds its place after, when they come in before the ones on screen: 200 in a grid, 100 in a list. */
 private const val GRID_KEEPS_PLACE = 200
@@ -423,6 +431,7 @@ private fun AlbumGrid(filter: ListFilter, genre: String? = null) {
     PagedState(list, if (filter.isDefault) "No albums yet" else "No albums match") {
         WithAlphabet(
             list,
+            "albums",
             filter.sort,
             nameOf = { if (filter.sort.sort == "artist") it.albumArtist.orEmpty() else it.title.orEmpty() },
             scrollTo = { state.scrollToItem(it) },
@@ -457,7 +466,7 @@ private fun ArtistGrid(filter: ListFilter) {
     ReportScrolled(state) { list.atStart }
     val chrome = LocalLibraryChrome.current
     PagedState(list, if (filter.isDefault) "No artists yet" else "No artists match") {
-        WithAlphabet(list, filter.sort, nameOf = { it.name.orEmpty() }, scrollTo = { state.scrollToItem(it) }) { letters ->
+        WithAlphabet(list, "artists", filter.sort, nameOf = { it.name.orEmpty() }, scrollTo = { state.scrollToItem(it) }) { letters ->
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(170.dp),
                 state = state,
@@ -542,6 +551,7 @@ private fun SongList(songs: FilterState, first: FocusRequester) {
         PagedState(list, if (filter.isDefault) "No songs yet" else "No songs match") {
             WithAlphabet(
                 list,
+                "songs",
                 filter.sort,
                 nameOf = { if (filter.sort.sort == "artist") it.artist else it.title },
                 // One past the count, which comes first in the list.

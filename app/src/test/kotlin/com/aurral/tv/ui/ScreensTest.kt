@@ -269,6 +269,38 @@ class ScreensTest {
         }
     }
 
+    /** Picks [letter] with none under it, and gives the message that shows. */
+    private fun jumpToMissing(letter: Char, message: String, landsOn: String) {
+        server.albums = 4_000
+        server.missing = letter
+        openLibrary("Albums", steps = 0)
+        waitForText(server.albumTitle(0))
+        press(Key.DirectionDown, times = 2)
+        press(Key.DirectionRight, times = 12)
+        press(if (letter == '#') Key.DirectionUp else Key.DirectionDown, times = if (letter == '#') 1 else letter - 'A')
+        press(Key.DirectionCenter)
+        waitForText(message)
+        waitForFocus(landsOn)
+    }
+
+    @Test fun `a letter with no albums says so and goes to the next`() = jumpToMissing('W', "No albums under W", "X album 3385")
+
+    @Test fun `a last letter with no albums says so and goes to the end`() = jumpToMissing('Z', "No albums under Z", "Y album 3999")
+
+    @Test fun `no albums before A says so and goes to the first`() = jumpToMissing('#', "No albums start with a number or symbol", "A album 0000")
+
+    @Test fun `a letter with albums says nothing`() {
+        server.albums = 4_000
+        openLibrary("Albums", steps = 0)
+        waitForText(server.albumTitle(0))
+        press(Key.DirectionDown, times = 2)
+        press(Key.DirectionRight, times = 12)
+        press(Key.DirectionDown, times = 'W' - 'A')
+        press(Key.DirectionCenter)
+        waitForFocus("W album 3385")
+        assertEquals(null, app.toaster.message)
+    }
+
     @Test fun `OK held on a letter until the jump is done doesn't open the album`() {
         server.albums = 4_000
         openLibrary("Albums", steps = 0)
