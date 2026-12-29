@@ -190,8 +190,11 @@ class Paged<T>(
     val items = mutableStateListOf<T>()
     var hasMore by mutableStateOf(true)
         private set
-    var loading by mutableStateOf(false)
-        private set
+    private var reading by mutableStateOf(false)
+
+    /** Set while a jump swaps what is here: the screen, which asks for more once nothing is read, is to wait for it. */
+    private var moving by mutableStateOf(false)
+    val loading: Boolean get() = reading || moving
     var error by mutableStateOf<Throwable?>(null)
         private set
     var total by mutableStateOf<Int?>(null)
@@ -254,7 +257,7 @@ class Paged<T>(
         stale = true
         // Whatever is being read now sees to it once done, so the two don't mix.
         if (loading) return
-        loading = true
+        reading = true
         reloading = true
         stale = false
         outdated()
@@ -291,7 +294,7 @@ class Paged<T>(
                 failed = true
                 stale = true
             } finally {
-                loading = false
+                reading = false
                 reloading = false
             }
             if (!stale) return@launch
@@ -316,6 +319,8 @@ class Paged<T>(
     /** Goes back to the start of the list, as for a screen opened anew. */
     suspend fun restart(scope: CoroutineScope) {
         job?.cancelAndJoin()
+        reading = false
+        reloading = false
         outdated()
         forget()
         loadMore(scope)
@@ -336,7 +341,11 @@ class Paged<T>(
      * pages around it are read. [place] gives the first item at or past it, or
      * null when the items it is given all come before. Null if it can't be read.
      */
-    suspend fun find(scope: CoroutineScope, place: (List<T>) -> Int?): Int? = scope.async { locate(scope, place) }.await()
+    suspend fun find(scope: CoroutineScope, place: (List<T>) -> Int?): Int? {
+        val found = scope.async { locate(scope, place) }
+        // Whoever asked may have left the screen.
+        return try { found.await() } finally { found.cancel() }
+    }
 
     private suspend fun locate(scope: CoroutineScope, place: (List<T>) -> Int?): Int? {
         while (true) {
@@ -362,28 +371,42 @@ class Paged<T>(
                 return null
             }
             // More of the part being left isn't worth waiting for.
-            while (loading) {
-                if (reloading) job?.join() else job?.cancelAndJoin()
-                yield()
+            moving = true
+            try {
+                while (reading) {
+                    if (reloading) job?.join()
+                    else {
+                        job?.cancelAndJoin()
+                        // One stopped before it began doesn't say so itself.
+                        reading = false
+                    }
+                    yield()
+                }
+                // The Library changed meanwhile, so what was read is no longer so.
+                if (version != asked) continue
+                known(place)?.let { return it }
+                show(window, read)
+                return place(items) ?: items.lastIndex.takeIf { it >= 0 }
+            } finally {
+                moving = false
+                if (stale) reload(scope)
             }
-            // The Library changed meanwhile, so what was read is no longer so.
-            if (version != asked) continue
-            known(place)?.let { return it }
-            // Next to what is here already, nothing is let go.
-            if (window.first !in firstPage..page + 1) {
-                forget()
-                firstPage = window.first
-                page = window.first - 1
-                first = (window.first - 1) * pageSize
-            } else if (error != null) {
-                hasMore = true
-            }
-            append(window.filter { it > page }.map(read::getValue))
-            around.clear()
-            val index = place(items) ?: items.lastIndex.takeIf { it >= 0 }
-            if (stale) reload(scope)
-            return index
         }
+    }
+
+    /** Has [items] hold the pages of [window], as [read]. */
+    private fun show(window: IntRange, read: Map<Int, PageResult<T>>) {
+        // Next to what is here already, nothing is let go.
+        if (window.first !in firstPage..page + 1) {
+            forget()
+            firstPage = window.first
+            page = window.first - 1
+            first = (window.first - 1) * pageSize
+        } else if (error != null) {
+            hasMore = true
+        }
+        append(window.filter { it > page }.map(read::getValue))
+        around.clear()
     }
 
     /** Where [place] is in [items], or null when it isn't in this part of the list. */
@@ -543,12 +566,12 @@ class Paged<T>(
     }
 
     private fun read(scope: CoroutineScope, pages: suspend () -> Unit) {
-        loading = true
+        reading = true
         job = scope.launch {
             try {
                 pages()
             } finally {
-                loading = false
+                reading = false
             }
             // The Library changed while that was read.
             if (stale && error == null) reload(scope)

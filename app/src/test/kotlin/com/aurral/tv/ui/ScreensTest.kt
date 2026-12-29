@@ -252,6 +252,23 @@ class ScreensTest {
         assertFalse(headerShows())
     }
 
+    @Test fun `letters are found on a slow server, one after another`() {
+        server.albums = 4_000
+        server.slowMs = 120
+        openLibrary("Albums", steps = 0)
+        waitForText(server.albumTitle(0))
+        press(Key.DirectionDown, times = 2)
+        var at = 'A'
+        // To W with the pages after A still coming, and on before those around W are all here.
+        for (letter in listOf('W', 'G', 'K', 'Z', 'B')) {
+            press(Key.DirectionRight, times = 5)
+            press(if (letter > at) Key.DirectionDown else Key.DirectionUp, times = kotlin.math.abs(letter - at))
+            press(Key.DirectionCenter)
+            compose.waitUntil("an album under $letter, not ${focused()}", 10_000) { focused()?.startsWith("$letter album") == true }
+            at = letter
+        }
+    }
+
     @Test fun `OK held on a letter until the jump is done doesn't open the album`() {
         server.albums = 4_000
         openLibrary("Albums", steps = 0)

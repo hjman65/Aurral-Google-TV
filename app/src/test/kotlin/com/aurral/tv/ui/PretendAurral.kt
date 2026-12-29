@@ -20,6 +20,9 @@ class PretendAurral : AutoCloseable {
     /** How many albums the Library has: from A to Z, a page at a time when there are more than six. */
     @Volatile var albums = 6
 
+    /** How long each part of the Library takes to come, on a slow server. */
+    @Volatile var slowMs = 0L
+
     /** The album last played. */
     @Volatile var lastPlayed: Int? = null
 
@@ -56,6 +59,7 @@ class PretendAurral : AutoCloseable {
             val artists = (1..40).joinToString { """{"id":"$it","name":"Artist $it"}""" }
             json("""{"page":1,"total":40,"hasMore":false,"tracks":[$songs],"artists":[$artists]}""")
         } else if (request.url.queryParameter("kind") == "albums" && albums > 6) {
+            Thread.sleep(slowMs)
             val page = request.url.queryParameter("page")!!.toInt()
             val size = request.url.queryParameter("pageSize")!!.toInt()
             val shown = (0 until albums).drop((page - 1) * size).take(size)

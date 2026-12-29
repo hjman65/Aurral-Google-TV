@@ -1,6 +1,8 @@
 package com.aurral.tv.data
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
@@ -142,6 +144,45 @@ class PagedTest {
         }
         assertFalse(albums.list.loading)
         assertEquals(albums.list.items.first(), albums.list.first)
+    }
+
+    @Test fun `a jump gets there while the screen keeps asking for more`() {
+        val albums = Albums()
+        runBlocking {
+            albums.list.loadMore(this)
+            // As the screen does: more is asked for the moment nothing is being read, whoever's turn it is.
+            val asking = List(5) {
+                launch {
+                    while (true) {
+                        if (!albums.list.loading) albums.list.loadMore(this@runBlocking)
+                        yield()
+                    }
+                }
+            }
+            for (target in listOf(3_000, 500, 3_900)) {
+                val index = withTimeout(5_000) { albums.list.find(this@runBlocking) { items -> items.indexOfFirst { it >= target }.takeIf { it >= 0 } } }
+                assertEquals(target, albums.list.items[index!!])
+                assertEquals(albums.list.items.first(), albums.list.first)
+            }
+            asking.forEach { it.cancel() }
+        }
+        assertFalse(albums.list.loading)
+    }
+
+    @Test fun `a jump given up leaves the list working`() {
+        val albums = Albums()
+        runBlocking { albums.list.loadMore(this) }
+        albums.gate = CompletableDeferred()
+        runBlocking {
+            val jump = launch { albums.list.find(this@runBlocking) { items -> items.indexOfFirst { it >= 3_000 }.takeIf { it >= 0 } } }
+            repeat(20) { yield() }
+            jump.cancelAndJoin()
+            albums.gate!!.complete(Unit)
+        }
+        assertFalse(albums.list.loading)
+        assertEquals((0..9).toList(), albums.list.items.toList())
+        runBlocking { albums.list.loadMore(this) }
+        assertEquals((0..19).toList(), albums.list.items.toList())
     }
 
     @Test fun `what was read for a jump isn't used once the Library has changed`() {
