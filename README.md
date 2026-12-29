@@ -62,6 +62,7 @@ Aurral TV plays your Aurral Library, flows and playlists on the TV, all from the
 - **Several users and servers**, switched without signing out. Each keeps their own settings.
 - **Background playback** with the remote's media keys, the TV's media controls and Google Assistant.
 - **Scrobbling** to ListenBrainz or Koito. A song counts after half its length or 4 minutes, like Pocket.
+- **Recent problems**: **Settings → Recent problems** says which songs wouldn't play and why, and when the server was lost.
 - **Updates** from inside the app.
 
 ## Installing

@@ -36,6 +36,7 @@ import androidx.tv.material3.SwitchDefaults
 import androidx.tv.material3.Text
 import com.aurral.tv.BuildConfig
 import com.aurral.tv.core.normalizeDiscoverLayout
+import com.aurral.tv.data.ProblemLog
 import com.aurral.tv.data.Updater
 import com.aurral.tv.data.query
 import com.aurral.tv.ui.AurralColors
@@ -165,6 +166,17 @@ fun SettingsScreen() {
             )
         }
         item("updates") { UpdateRow() }
+        item("problems") {
+            val problems by app.problems.all.collectAsState()
+            SettingRow(
+                "Recent problems",
+                value = problems.count { it.user == ProblemLog.ownerOf(session) }.let { if (it == 0) "None" else "$it" },
+                body = "Songs that wouldn't play and lost connections, and why.",
+                onClick = { nav.push(Route.SettingsPage(PAGE_PROBLEMS)) },
+                focusKey = "settings:problems",
+                opensPage = true,
+            )
+        }
         item("licences") {
             SettingRow(
                 "Licences",
@@ -268,6 +280,7 @@ internal const val PAGE_APPEARANCE = "appearance"
 internal const val PAGE_IDLE = "idle"
 internal const val PAGE_HOME = "home"
 internal const val PAGE_SERVER = "server"
+internal const val PAGE_PROBLEMS = "problems"
 internal const val PAGE_LICENCES = "licences"
 
 /** The Discover sections Home can show, with their names on the TV. */

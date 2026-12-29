@@ -17,12 +17,14 @@ import com.aurral.tv.core.AurralApi
 import com.aurral.tv.core.HeldPlay
 import com.aurral.tv.core.PlayOutbox
 import com.aurral.tv.core.Session
+import com.aurral.tv.core.Track
 import com.aurral.tv.core.VoiceRequest
 import com.aurral.tv.core.connectWriterId
 import com.aurral.tv.core.defaultHttpClient
 import com.aurral.tv.core.forSession
 import com.aurral.tv.data.AppStore
 import com.aurral.tv.data.Favorites
+import com.aurral.tv.data.ProblemLog
 import com.aurral.tv.data.QueryCache
 import com.aurral.tv.playback.QueueOrder
 import com.aurral.tv.playback.SongProblem
@@ -105,6 +107,13 @@ class AurralTvApp : Application(), SingletonImageLoader.Factory {
 
     /** Plays the server hasn't been told about yet. Kept on the TV, so closing the app doesn't lose them. */
     private val outbox by lazy { PlayOutbox(store.heldPlays, { store.heldPlays = it }) }
+
+    /** What went wrong lately, for Settings → Recent problems. */
+    val problems by lazy { ProblemLog(getSharedPreferences("problems", Context.MODE_PRIVATE)) }
+
+    /** Notes a problem of the signed-in user's, with [song] when it is about one. */
+    fun noteProblem(text: String, song: Track? = null) =
+        problems.add(text, song?.let { "${it.title}, ${it.artist}" }, ProblemLog.ownerOf(store.session.value))
 
     /** Checks GitHub for a newer version when asked, from Settings → About. */
     val updater by lazy { com.aurral.tv.data.Updater(this, scope) }
@@ -234,6 +243,7 @@ class AurralTvApp : Application(), SingletonImageLoader.Factory {
     fun removeAccount(account: Session) {
         if (store.session.value?.isSameUser(account) == true) return
         store.removeAccount(account)
+        problems.clear(ProblemLog.ownerOf(account))
         outbox.forget(account.serverUrl, account.user?.id)
         if (account.token != null) scope.launch { runCatching { AurralApi(http.forSession { account }, account.serverUrl).logout() } }
     }

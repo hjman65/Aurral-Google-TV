@@ -60,6 +60,6 @@ enum class SongProblem(val song: String, val stopped: String) {
 
         /** Why the music stopped, after songs that failed as [problems] say. */
         fun whyStopped(problems: List<SongProblem>): String =
-            "Music stopped: " + (problems.distinct().singleOrNull() ?: OTHER).stopped
+            "Music stopped: " + (problems.distinct().singleOrNull()?.stopped ?: "${OTHER.stopped} See Settings → Recent problems.")
     }
 }

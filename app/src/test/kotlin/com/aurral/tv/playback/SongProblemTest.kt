@@ -44,6 +44,6 @@ class SongProblemTest {
         val same = SongProblem.whyStopped(List(3) { SongProblem.MISSING })
         assertTrue(same, "couldn't find the last 3 songs" in same)
         val mixed = SongProblem.whyStopped(listOf(SongProblem.MISSING, SongProblem.SERVER_ERROR, SongProblem.MISSING))
-        assertEquals("Music stopped: the last 3 songs wouldn't play.", mixed)
+        assertEquals("Music stopped: the last 3 songs wouldn't play. See Settings → Recent problems.", mixed)
     }
 }
