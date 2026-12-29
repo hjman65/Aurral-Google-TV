@@ -247,7 +247,8 @@ fun BoxScope.ToastHost(toaster: Toaster) {
     val message = toaster.message
     val serial = toaster.serial
     LaunchedEffect(serial) {
-        delay(3_200)
+        // A longer message stays long enough to read.
+        delay((message.orEmpty().length * 70L).coerceAtLeast(3_200))
         toaster.hide(serial)
     }
     AnimatedVisibility(
@@ -260,9 +261,11 @@ fun BoxScope.ToastHost(toaster: Toaster) {
             message ?: "",
             style = MaterialTheme.typography.titleSmall,
             color = AurralColors.Text,
+            textAlign = TextAlign.Center,
             modifier = Modifier
-                .background(AurralColors.SurfaceHigh, RoundedCornerShape(50))
-                .border(1.dp, AurralColors.Brand.copy(alpha = 0.5f), RoundedCornerShape(50))
+                .widthIn(max = 720.dp)
+                .background(AurralColors.SurfaceHigh, RoundedCornerShape(28.dp))
+                .border(1.dp, AurralColors.Brand.copy(alpha = 0.5f), RoundedCornerShape(28.dp))
                 .padding(horizontal = 26.dp, vertical = 14.dp),
         )
     }

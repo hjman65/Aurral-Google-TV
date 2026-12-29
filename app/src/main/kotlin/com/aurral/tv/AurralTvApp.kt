@@ -25,6 +25,7 @@ import com.aurral.tv.data.AppStore
 import com.aurral.tv.data.Favorites
 import com.aurral.tv.data.QueryCache
 import com.aurral.tv.playback.QueueOrder
+import com.aurral.tv.playback.SongProblem
 import com.aurral.tv.ui.components.Toaster
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -68,6 +69,9 @@ class AurralTvApp : Application(), SingletonImageLoader.Factory {
 
     /** What the player last handed to Android, such as `16-bit · 44.1 kHz`, for a song's About. */
     @Volatile var audioOutput: String? = null
+
+    /** What was wrong with the last song that failed, for Now Playing to say. */
+    @Volatile var songProblem: SongProblem? = null
 
     /** The phone or web player working this TV, for Now Playing to name; null once the TV's own remote takes over. */
     val controlledFrom = MutableStateFlow<RemoteController?>(null)

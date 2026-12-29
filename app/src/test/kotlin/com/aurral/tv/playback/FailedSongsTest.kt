@@ -48,7 +48,7 @@ class FailedSongsTest {
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 errors += 1
-                failedSongs.skip()
+                failedSongs.skip(SongProblem.of(error, isPreview = false))
                 if (errors == 2) onSecondError()
             }
         })

@@ -68,9 +68,7 @@ class PlaybackService : MediaSessionService() {
         songs = SongCache(app, dataSource)
         player = newPlayer(ownsFocus = true)
         waitForServer = WaitForServer(app, player).also { it.start() }
-        failedSongs = FailedSongs(player) {
-            app.toaster.show("The last ${FailedSongs.MOST} songs wouldn't play, so the music stopped.")
-        }.also { it.start() }
+        failedSongs = FailedSongs(player) { problems -> app.toaster.show(SongProblem.whyStopped(problems)) }.also { it.start() }
         player.addListener(fallback)
 
         val mix = VolumeMix(player)
@@ -252,6 +250,9 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val problem = SongProblem.of(error, MediaItems.track(player.currentMediaItem)?.isPreview == true)
+            // The screen gets the error without what caused it, so it is told here.
+            aurralApp.songProblem = problem
             val decoding = error.errorCode in setOf(
                 PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
                 PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
@@ -264,7 +265,7 @@ class PlaybackService : MediaSessionService() {
             if (waitForServer.handles(error)) return
             if (playOriginal()) return
             if (decoding && useFlacCopy()) return
-            failedSongs.skip()
+            failedSongs.skip(problem)
         }
 
         /** A converted stream that failed plays the original file instead. */

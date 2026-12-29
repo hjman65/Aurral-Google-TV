@@ -11,8 +11,9 @@ import androidx.media3.common.Player
  * An error leaves [Player.getPlayWhenReady] as it was, so a paused queue
  * stays paused and a playing one plays on.
  */
-class FailedSongs(private var player: Player, private val onStopped: () -> Unit) : Player.Listener {
-    private var inARow = 0
+class FailedSongs(private var player: Player, private val onStopped: (List<SongProblem>) -> Unit) : Player.Listener {
+    /** What was wrong with each of the songs that failed in a row. */
+    private val inARow = ArrayList<SongProblem>()
 
     /** Where the current song was when it began to be heard; null until it is. */
     private var heardFrom: Long? = null
@@ -25,22 +26,23 @@ class FailedSongs(private var player: Player, private val onStopped: () -> Unit)
     fun moveTo(next: Player) {
         player.removeListener(this)
         player = next
-        inARow = 0
+        inARow.clear()
         heardFrom = if (next.isPlaying) next.currentPosition else null
         next.addListener(this)
     }
 
-    /** The current song failed and nothing else can be done for it. */
-    fun skip() {
+    /** The current song failed with [problem] and nothing else can be done for it. */
+    fun skip(problem: SongProblem) {
         noteHeard()
         heardFrom = null
-        inARow += 1
-        if (inARow >= MOST) {
+        inARow += problem
+        if (inARow.size >= MOST) {
             // Pressing play tries again from here.
-            inARow = 0
+            val problems = inARow.toList()
+            inARow.clear()
             if (player.playWhenReady) {
                 player.pause()
-                onStopped()
+                onStopped(problems)
             }
             return
         }
@@ -62,14 +64,14 @@ class FailedSongs(private var player: Player, private val onStopped: () -> Unit)
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         // Going on by itself means the song before played to its end.
-        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) inARow = 0
+        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) inARow.clear()
         heardFrom = if (player.isPlaying) player.currentPosition else null
     }
 
     /** A moment's sound isn't enough: a broken file can start and then fail. */
     private fun noteHeard(position: Long = player.currentPosition) {
         val from = heardFrom ?: return
-        if (position - from >= HEARD_MS) inARow = 0
+        if (position - from >= HEARD_MS) inARow.clear()
     }
 
     companion object {
