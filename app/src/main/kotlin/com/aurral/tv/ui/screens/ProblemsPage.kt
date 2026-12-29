@@ -34,13 +34,19 @@ internal fun ProblemsPage() {
             )
             PageTitle("Recent problems", about.joinToString(" · "))
         }
-        if (problems.isEmpty()) {
-            item("none") { SettingRow("No problems", "problems:none", onClick = null, body = "Songs that won't play and lost connections are listed here.", primary = true) }
-            return@SettingsList
-        }
+        // One row for both, so the focus stays here when the list is cleared.
         item("clear") {
-            SettingRow("Clear the list", "problems:clear", onClick = { app.problems.clear(owner) }, icon = Icons.Close)
+            val none = problems.isEmpty()
+            SettingRow(
+                if (none) "No problems" else "Clear the list",
+                "problems:clear",
+                onClick = if (none) null else ({ app.problems.clear(owner) }),
+                icon = if (none) null else Icons.Close,
+                body = if (none) "Songs that won't play and lost connections are listed here." else null,
+                primary = none,
+            )
         }
+        if (problems.isEmpty()) return@SettingsList
         itemsIndexed(problems) { index, problem ->
             SettingRow(
                 problem.song ?: "Playback",
