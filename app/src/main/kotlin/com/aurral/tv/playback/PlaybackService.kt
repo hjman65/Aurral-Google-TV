@@ -235,7 +235,8 @@ class PlaybackService : MediaSessionService() {
      * Some TVs have no decoder for a file's codec, ALAC most often. Aurral can
      * serve a FLAC copy instead, which every Android decoder plays. A lost
      * connection waits for the server. Anything else that fails skips to the
-     * next song rather than stopping the music.
+     * next song rather than stopping the music. None of
+     * this calls play(), so a paused queue stays paused.
      */
     private inner class FormatFallback : Player.Listener {
         override fun onTracksChanged(tracks: Tracks) {
@@ -257,11 +258,7 @@ class PlaybackService : MediaSessionService() {
             if (waitForServer.handles(error)) return
             if (playOriginal()) return
             if (decoding && useFlacCopy()) return
-            if (player.hasNextMediaItem()) {
-                player.seekToNextMediaItem()
-                player.prepare()
-                player.play()
-            }
+            player.skipFailedSong()
         }
 
         /** A converted stream that failed plays the original file instead. */
@@ -278,7 +275,6 @@ class PlaybackService : MediaSessionService() {
             )
             player.seekTo(position)
             player.prepare()
-            player.play()
             return true
         }
 
@@ -302,7 +298,6 @@ class PlaybackService : MediaSessionService() {
             )
             player.seekTo(position)
             player.prepare()
-            player.play()
             return true
         }
     }
