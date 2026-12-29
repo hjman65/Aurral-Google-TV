@@ -11,8 +11,9 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isRoot
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
@@ -221,6 +222,164 @@ class ScreensTest {
         compose.mainClock.autoAdvance = true
         assertFalse(headerShows())
         assertTrue("went to ${tops.min()} and back to ${tops.last()}", tops.last() - tops.min() < 3f)
+    }
+
+    /** The number of the album in focus, counted from the first in the Library. */
+    private fun albumInFocus() = Regex("album (\\d+)").find(focused().orEmpty())?.groupValues?.get(1)?.toInt()
+
+    @Test fun `a letter far down a large Library is there at once, and the albums before it too`() {
+        server.albums = 4_000
+        openLibrary("Albums", steps = 0)
+        waitForText(server.albumTitle(0))
+        press(Key.DirectionDown, times = 2)
+        compose.waitUntil(10_000) { albumInFocus() != null }
+        press(Key.DirectionRight, times = 12)
+        val asked = server.requests.size
+        // The strip starts on A, the letter the list is at.
+        press(Key.DirectionDown, times = 'N' - 'A')
+        press(Key.DirectionCenter)
+        waitForFocus(server.albumTitle(2_000))
+        assertTrue("${server.requests.size - asked} requests", server.requests.size - asked < 40)
+        assertFalse(headerShows())
+
+        press(Key.DirectionDown)
+        val row = albumInFocus()!! - 2_000
+        press(Key.DirectionUp)
+        // Past where the first pages read began, row by row and without leaving the list.
+        for (up in 1..60) {
+            press(Key.DirectionUp)
+            compose.waitUntil("row $up above the letter, not ${focused()}", 10_000) { albumInFocus() == 2_000 - up * row }
+        }
+        assertFalse(headerShows())
+    }
+
+    /** Presses [key] with only [frames] drawn between presses, as when it is held on a busy TV. */
+    private fun hold(key: Key, times: Int, frames: Int) {
+        compose.mainClock.autoAdvance = false
+        repeat(times) {
+            compose.onRoot().performKeyInput { keyDown(key); keyUp(key) }
+            repeat(frames) { compose.mainClock.advanceTimeByFrame() }
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+    }
+
+    @Test fun `holding Down or Up keeps to the column, a row for each press`() {
+        server.albums = 4_000
+        openLibrary("Albums", steps = 0)
+        waitForText(server.albumTitle(0))
+        press(Key.DirectionDown, times = 2)
+        compose.waitUntil(10_000) { albumInFocus() != null }
+        press(Key.DirectionLeft)
+        val left = albumInFocus()!!
+        press(Key.DirectionRight)
+        assertEquals("in the second column", 1, albumInFocus()!! - left)
+        press(Key.DirectionDown)
+        val row = albumInFocus()!! - 1
+        press(Key.DirectionUp)
+        var at = 1
+        for (frames in listOf(3, 1, 0, 2, 0, 1)) {
+            hold(Key.DirectionDown, times = 8, frames)
+            at += 8 * row
+            compose.waitUntil("album $at with $frames frames a press, not ${focused()}", 10_000) { albumInFocus() == at }
+            // The rows after are read in by then, however fast this computer is.
+            Thread.sleep(150)
+        }
+        for (frames in listOf(3, 1, 0, 2, 0, 1)) {
+            hold(Key.DirectionUp, times = 7, frames)
+            at -= 7 * row
+            compose.waitUntil("album $at with $frames frames a press, not ${focused()}", 10_000) { albumInFocus() == at }
+        }
+    }
+
+    @Test fun `letters are found on a slow server, one after another`() {
+        server.albums = 4_000
+        server.slowMs = 120
+        openLibrary("Albums", steps = 0)
+        waitForText(server.albumTitle(0))
+        press(Key.DirectionDown, times = 2)
+        var at = 'A'
+        // To W with the pages after A still coming, and on before those around W are all here.
+        for (letter in listOf('W', 'G', 'K', 'Z', 'B')) {
+            press(Key.DirectionRight, times = 5)
+            press(if (letter > at) Key.DirectionDown else Key.DirectionUp, times = kotlin.math.abs(letter - at))
+            press(Key.DirectionCenter)
+            compose.waitUntil("an album under $letter, not ${focused()}", 10_000) { focused()?.startsWith("$letter album") == true }
+            at = letter
+        }
+    }
+
+    /** Picks [letter] with none under it, and gives the message that shows. */
+    private fun jumpToMissing(letter: Char, message: String, landsOn: String) {
+        server.albums = 4_000
+        server.missing = letter
+        openLibrary("Albums", steps = 0)
+        waitForText(server.albumTitle(0))
+        press(Key.DirectionDown, times = 2)
+        press(Key.DirectionRight, times = 12)
+        press(if (letter == '#') Key.DirectionUp else Key.DirectionDown, times = if (letter == '#') 1 else letter - 'A')
+        press(Key.DirectionCenter)
+        waitForText(message)
+        waitForFocus(landsOn)
+    }
+
+    @Test fun `a letter with no albums says so and goes to the next`() = jumpToMissing('W', "No albums under W", "X album 3385")
+
+    @Test fun `a last letter with no albums says so and goes to the end`() = jumpToMissing('Z', "No albums under Z", "Y album 3999")
+
+    @Test fun `no albums before A says so and goes to the first`() = jumpToMissing('#', "No albums start with a number or symbol", "A album 0000")
+
+    @Test fun `a letter with albums says nothing`() {
+        server.albums = 4_000
+        openLibrary("Albums", steps = 0)
+        waitForText(server.albumTitle(0))
+        press(Key.DirectionDown, times = 2)
+        press(Key.DirectionRight, times = 12)
+        press(Key.DirectionDown, times = 'W' - 'A')
+        press(Key.DirectionCenter)
+        waitForFocus("W album 3385")
+        assertEquals(null, app.toaster.message)
+    }
+
+    @Test fun `OK held on a letter until the jump is done doesn't open the album`() {
+        server.albums = 4_000
+        openLibrary("Albums", steps = 0)
+        waitForText(server.albumTitle(0))
+        press(Key.DirectionDown, times = 2)
+        press(Key.DirectionRight, times = 12)
+        press(Key.DirectionDown, times = 'N' - 'A')
+        compose.onAllNodes(isFocused()).onLast().performKeyInput { keyDown(Key.DirectionCenter) }
+        waitForText(server.albumTitle(2_000))
+        compose.waitForIdle()
+        compose.onAllNodes(isFocused()).onLast().performKeyInput { keyUp(Key.DirectionCenter) }
+        waitForFocus(server.albumTitle(2_000))
+        compose.waitForIdle()
+        Thread.sleep(300)
+        waitForFocus(server.albumTitle(2_000))
+    }
+
+    @Test fun `the Library opens at its top again after a letter`() {
+        server.albums = 4_000
+        openLibrary("Albums", steps = 0)
+        waitForText(server.albumTitle(0))
+        press(Key.DirectionDown, times = 2)
+        press(Key.DirectionRight, times = 12)
+        press(Key.DirectionDown, times = 'Z' - 'A')
+        press(Key.DirectionCenter)
+        compose.waitUntil(10_000) { focused()?.startsWith("Z album") == true }
+        // An album and back comes back to it.
+        val album = focused()!!
+        press(Key.DirectionCenter)
+        compose.waitUntil(10_000) { focused() != album }
+        back()
+        waitForFocus(album.take("Z album 0000".length))
+        // Up from the strip's top goes to the sort button and the tab above it; coming back to Albums starts over.
+        press(Key.DirectionRight, times = 12)
+        press(Key.DirectionUp, times = 28)
+        waitForFocus("Genres")
+        for (tab in 1..6) if (focused() != "Albums") press(Key.DirectionLeft)
+        waitForFocus("Albums")
+        waitForText(server.albumTitle(0))
     }
 
     @Test fun `a mistyped address is explained`() {

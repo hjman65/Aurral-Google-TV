@@ -2,14 +2,6 @@
 
 package com.aurral.tv.ui.screens
 
-import com.aurral.tv.ui.components.tabColors
-import com.aurral.tv.ui.components.TitleTop
-import com.aurral.tv.ui.components.ScreenTitle
-import com.aurral.tv.core.LibrarySource
-import com.aurral.tv.core.toTracks
-import com.aurral.tv.data.LibraryFilter
-import com.aurral.tv.data.AppStore
-import androidx.compose.runtime.remember
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
@@ -24,33 +16,36 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -59,31 +54,40 @@ import androidx.tv.material3.Tab
 import androidx.tv.material3.TabRow
 import androidx.tv.material3.Text
 import com.aurral.tv.core.Alphabet
+import com.aurral.tv.core.AurralApi
 import com.aurral.tv.core.LibAlbum
 import com.aurral.tv.core.LibArtist
+import com.aurral.tv.core.LibrarySource
 import com.aurral.tv.core.Track
+import com.aurral.tv.core.toTracks
+import com.aurral.tv.data.AppStore
+import com.aurral.tv.data.LibraryFilter
 import com.aurral.tv.data.PageResult
 import com.aurral.tv.data.Paged
 import com.aurral.tv.data.paged
 import com.aurral.tv.data.query
-import com.aurral.tv.ui.LocalSession
 import com.aurral.tv.ui.AurralColors
 import com.aurral.tv.ui.Icons
 import com.aurral.tv.ui.LocalApp
 import com.aurral.tv.ui.LocalMenu
 import com.aurral.tv.ui.LocalNavigator
-import com.aurral.tv.ui.components.LocalMenuEntryFocus
+import com.aurral.tv.ui.LocalSession
 import com.aurral.tv.ui.components.ActionButton
 import com.aurral.tv.ui.components.AlphabetStrip
-import com.aurral.tv.ui.components.motionIn
-import com.aurral.tv.ui.components.fadeTopEdge
 import com.aurral.tv.ui.components.EmptyView
 import com.aurral.tv.ui.components.ErrorView
 import com.aurral.tv.ui.components.Loading
+import com.aurral.tv.ui.components.LocalMenuEntryFocus
+import com.aurral.tv.ui.components.rememberGridKeys
 import com.aurral.tv.ui.components.MenuItem
 import com.aurral.tv.ui.components.ScreenPadding
+import com.aurral.tv.ui.components.ScreenTitle
+import com.aurral.tv.ui.components.TitleTop
 import com.aurral.tv.ui.components.TrackRow
+import com.aurral.tv.ui.components.fadeTopEdge
+import com.aurral.tv.ui.components.motionIn
 import com.aurral.tv.ui.components.rememberFocus
+import com.aurral.tv.ui.components.tabColors
 import com.aurral.tv.ui.nav.Route
 import com.aurral.tv.ui.rememberActions
 import kotlinx.coroutines.launch
@@ -123,6 +127,9 @@ private data class ListFilter(val favorites: Boolean, val status: Status, val so
 }
 
 private const val TAB_PLAYLISTS = "Playlists"
+
+/** How many songs are read at once, the most Aurral gives. */
+private const val SONGS_PAGE = 100
 
 /** The filter and sort picked on one tab, kept while the app runs. */
 private class FilterState(val noun: String, val sortChoices: List<Sort>, private val store: AppStore) {
@@ -275,11 +282,21 @@ private fun FilterBar(
 }
 
 /** A list beside its [AlphabetStrip], and what ties the two together. */
-private class Letters(val show: Boolean, val here: MutableIntState, val target: MutableIntState, val focus: FocusRequester) {
-    /** For each item: notes when it has focus, and lets a jump, or Left from the strip, give it focus. */
-    fun item(index: Int): Modifier = if (!show) Modifier else Modifier
-        .onFocusChanged { if (it.hasFocus) { here.intValue = index; target.intValue = index } }
-        .then(if (index == target.intValue) Modifier.focusRequester(focus) else Modifier)
+private class Letters(val show: Boolean, val list: Paged<*>, val here: MutableIntState, val target: MutableIntState, val focus: FocusRequester) {
+    /**
+     * For each item: notes when it has focus, and lets a jump, or Left from the
+     * strip, give it focus. Places are in the whole list, so they hold as items
+     * are read in before these. [inTopRow] says whether an item is in the first
+     * row here; Up from there waits for the ones before it, if there are any.
+     */
+    fun item(index: Int, inTopRow: (Int) -> Boolean): Modifier {
+        if (!show) return Modifier
+        val place = list.first + index
+        return Modifier
+            .onFocusChanged { if (it.hasFocus) { here.intValue = place; target.intValue = place } }
+            .focusProperties { if (!list.atStart && inTopRow(index)) up = FocusRequester.Cancel }
+            .then(if (place == target.intValue) Modifier.focusRequester(focus) else Modifier)
+    }
 }
 
 /**
@@ -290,6 +307,7 @@ private class Letters(val show: Boolean, val here: MutableIntState, val target: 
 @Composable
 private fun <T> WithAlphabet(
     list: Paged<T>,
+    noun: String,
     sort: Sort,
     nameOf: (T) -> String,
     scrollTo: suspend (Int) -> Unit,
@@ -303,25 +321,32 @@ private fun <T> WithAlphabet(
     var finding by remember(list) { mutableStateOf(false) }
     val descending = sort.direction == "desc"
     val show = (sort.sort == "name" || sort.sort == "artist") && (list.total ?: list.items.size) > 24
+    val placeOf = { letter: Char -> { items: List<T> -> Alphabet.indexOf(items.map(nameOf), letter, descending) } }
     Box(Modifier.fillMaxSize()) {
-        content(remember(list, show) { Letters(show, here, target, focus) })
+        content(remember(list, show) { Letters(show, list, here, target, focus) })
         if (show) {
             AlphabetStrip(
-                current = list.items.getOrNull(here.intValue)?.let { Alphabet.letterOf(nameOf(it)) } ?: Alphabet.OTHER,
+                current = list.items.getOrNull(here.intValue - list.first)?.let { Alphabet.letterOf(nameOf(it)) } ?: Alphabet.OTHER,
                 descending = descending,
                 finding = finding,
                 list = focus,
-                onJump = { letter ->
+                onJump = { letter, released ->
                     scope.launch {
                         finding = true
                         val index = try {
-                            list.loadUntil(app.scope) { items -> Alphabet.indexOf(items.map(nameOf), letter, descending) }
+                            list.find(app.scope, placeOf(letter))
                         } finally {
                             finding = false
                         }
                         if (index == null) return@launch
+                        if (Alphabet.letterOf(nameOf(list.items[index])) != letter) {
+                            app.toaster.show(nothingUnder(letter, if (sort.sort == "artist") "artists" else noun))
+                        }
+                        // More may be read in before these while the list scrolls, which moves the index but not the place.
+                        val place = list.first + index
                         scrollTo(index)
-                        target.intValue = index
+                        target.intValue = place
+                        released()
                         // The item takes focus once the list has placed it.
                         repeat(10) {
                             withFrameNanos {}
@@ -329,20 +354,53 @@ private fun <T> WithAlphabet(
                         }
                     }
                 },
+                onOpen = { list.survey(app.scope) },
+                onRest = { letter -> list.prepare(app.scope, placeOf(letter)) },
                 modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp, top = 12.dp, bottom = 27.dp),
             )
         }
     }
 }
 
-/** Loads the next page when the focus nears the end of what is loaded. */
+/** Says why a jump to [letter] landed on another one. */
+private fun nothingUnder(letter: Char, noun: String) =
+    if (letter == Alphabet.OTHER) "No $noun start with a number or symbol" else "No $noun under $letter"
+
+/** How many items Compose finds its place after, when they come in before the ones on screen: 200 in a grid, 100 in a list. */
+private const val GRID_KEEPS_PLACE = 200
+private const val LIST_KEEPS_PLACE = 100
+
+/**
+ * A grid's scroll position, kept as a place in the whole list: more of it can be
+ * read in before [Paged.items] while another screen is open, and Back is to
+ * return to the same item.
+ */
 @Composable
-private fun <T> LoadMoreWhenNear(list: Paged<T>, lastVisible: () -> Int) {
+private fun rememberGridPlace(list: Paged<*>): LazyGridState = rememberSaveable(
+    list,
+    saver = listSaver(
+        save = { state ->
+            val index = state.firstVisibleItemIndex
+            listOf(list.placeOf(state.layoutInfo.visibleItemsInfo.find { it.index == index }?.key, index), state.firstVisibleItemScrollOffset)
+        },
+        restore = { (place, offset) -> LazyGridState((place - list.first).coerceAtLeast(0), offset) },
+    ),
+) { LazyGridState() }
+
+/** Keeps enough of the list loaded either side of what is on [visible] for scrolling not to run out. */
+@Composable
+private fun <T> LoadAhead(list: Paged<T>, mostBefore: Int, visible: () -> IntRange) {
     val app = LocalApp.current
     LaunchedEffect(list) {
         // Asked again once a read under way is done, as after a change in the Library: it lets this one pass by.
-        snapshotFlow { !list.loading && lastVisible() >= list.items.size - 18 }.collect { near ->
-            if (near) list.loadMore(app.scope)
+        snapshotFlow {
+            if (list.loading) return@snapshotFlow null
+            val seen = visible()
+            // Whichever end is nearer comes first.
+            Triple(list.pagesWantedBefore(seen.first, mostBefore), list.pagesWantedAfter(seen.last), seen.first < list.items.size - seen.last)
+        }.collect { wanted ->
+            val (before, after, nearTop) = wanted ?: return@collect
+            if (before > 0 && (nearTop || after == 0)) list.loadBefore(app.scope, before) else if (after > 0) list.loadMore(app.scope, after)
         }
     }
 }
@@ -362,25 +420,28 @@ private fun <T> PagedState(list: Paged<T>, empty: String, content: @Composable (
 
 @Composable
 private fun AlbumGrid(filter: ListFilter, genre: String? = null) {
-    val list = paged<LibAlbum>("library/albums/${filter.key}/${genre.orEmpty()}", keyOf = { it.id }) { api, page ->
+    val list = paged<LibAlbum>("library/albums/${filter.key}/${genre.orEmpty()}", pageSize = 60, keyOf = { it.id }) { api, page, size ->
         val result = api.library(
-            "albums", page = page, pageSize = 60, sort = filter.sort.sort, direction = filter.sort.direction,
+            "albums", page = page, pageSize = size, sort = filter.sort.sort, direction = filter.sort.direction,
             genre = genre, favorite = filter.favorites, status = filter.status.value,
         )
         PageResult(result.albums, result.hasMore, result.total)
     }
-    val state = rememberLazyGridState()
-    LoadMoreWhenNear(list) { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
-    ReportScrolled(state)
+    val state = rememberGridPlace(list)
+    val keys = rememberGridKeys(state) { list.first }
+    LoadAhead(list, GRID_KEEPS_PLACE) { state.layoutInfo.visibleItemsInfo.run { (firstOrNull()?.index ?: 0)..(lastOrNull()?.index ?: 0) } }
+    ReportScrolled(state) { list.atStart }
     val chrome = LocalLibraryChrome.current
     PagedState(list, if (filter.isDefault) "No albums yet" else "No albums match") {
         WithAlphabet(
             list,
+            "albums",
             filter.sort,
             nameOf = { if (filter.sort.sort == "artist") it.albumArtist.orEmpty() else it.title.orEmpty() },
             scrollTo = { state.scrollToItem(it) },
         ) { letters ->
             LazyVerticalGrid(
+                modifier = keys.grid,
                 columns = GridCells.Adaptive(170.dp),
                 state = state,
                 contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 12.dp, bottom = 48.dp),
@@ -389,7 +450,7 @@ private fun AlbumGrid(filter: ListFilter, genre: String? = null) {
             ) {
                 itemsIndexed(list.items, key = { _, album -> album.id }) { index, album ->
                     // In the Library the tabs above take first focus; a genre page starts on its first album.
-                    AlbumCard(album, "album:${album.id}", letters.item(index).reportRow(chrome, state, index), primary = genre != null && index == 0, width = Dp.Unspecified)
+                    AlbumCard(album, "album:${album.id}", letters.item(index, state::inTopRow).then(keys.item(index)).reportRow(chrome, state, list.first + index), primary = genre != null && index == 0, width = Dp.Unspecified)
                 }
             }
         }
@@ -398,20 +459,22 @@ private fun AlbumGrid(filter: ListFilter, genre: String? = null) {
 
 @Composable
 private fun ArtistGrid(filter: ListFilter) {
-    val list = paged<LibArtist>("library/artists/${filter.key}", keyOf = { it.id }) { api, page ->
+    val list = paged<LibArtist>("library/artists/${filter.key}", pageSize = 60, keyOf = { it.id }) { api, page, size ->
         val result = api.library(
-            "artists", page = page, pageSize = 60, sort = filter.sort.sort, direction = filter.sort.direction,
+            "artists", page = page, pageSize = size, sort = filter.sort.sort, direction = filter.sort.direction,
             favorite = filter.favorites, status = filter.status.value,
         )
         PageResult(result.artists, result.hasMore, result.total)
     }
-    val state = rememberLazyGridState()
-    LoadMoreWhenNear(list) { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
-    ReportScrolled(state)
+    val state = rememberGridPlace(list)
+    val keys = rememberGridKeys(state) { list.first }
+    LoadAhead(list, GRID_KEEPS_PLACE) { state.layoutInfo.visibleItemsInfo.run { (firstOrNull()?.index ?: 0)..(lastOrNull()?.index ?: 0) } }
+    ReportScrolled(state) { list.atStart }
     val chrome = LocalLibraryChrome.current
     PagedState(list, if (filter.isDefault) "No artists yet" else "No artists match") {
-        WithAlphabet(list, filter.sort, nameOf = { it.name.orEmpty() }, scrollTo = { state.scrollToItem(it) }) { letters ->
+        WithAlphabet(list, "artists", filter.sort, nameOf = { it.name.orEmpty() }, scrollTo = { state.scrollToItem(it) }) { letters ->
             LazyVerticalGrid(
+                modifier = keys.grid,
                 columns = GridCells.Adaptive(170.dp),
                 state = state,
                 contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 12.dp, bottom = 48.dp),
@@ -419,7 +482,7 @@ private fun ArtistGrid(filter: ListFilter) {
                 verticalArrangement = Arrangement.spacedBy(26.dp),
             ) {
                 itemsIndexed(list.items, key = { _, artist -> artist.id }) { index, artist ->
-                    LibArtistCard(artist, "artist:${artist.id}", letters.item(index).reportRow(chrome, state, index), primary = index == 0, width = Dp.Unspecified)
+                    LibArtistCard(artist, "artist:${artist.id}", letters.item(index, state::inTopRow).then(keys.item(index)).reportRow(chrome, state, list.first + index), primary = index == 0 && list.atStart, width = Dp.Unspecified)
                 }
             }
         }
@@ -431,18 +494,37 @@ private fun SongList(songs: FilterState, first: FocusRequester) {
     val filter = songs.filter
     val actions = rememberActions()
     val menuEntry = LocalMenuEntryFocus.current
-    val list = paged<Track>("library/songs/${filter.key}", keyOf = { it.key }) { api, page ->
+    val read: suspend (AurralApi, Int, Int) -> PageResult<Track> = { api, page, size ->
         val result = api.library(
-            "tracks", page = page, pageSize = 100, sort = filter.sort.sort, direction = filter.sort.direction,
+            "tracks", page = page, pageSize = size, sort = filter.sort.sort, direction = filter.sort.direction,
             favorite = filter.favorites, status = filter.status.value,
             // Every favorite shows, even one whose file is missing.
             availableOnly = !filter.favorites,
         )
         PageResult(result.toTracks(), result.hasMore, result.total)
     }
-    val state = rememberLazyListState()
-    LoadMoreWhenNear(list) { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
-    ReportScrolled(state)
+    val list = paged("library/songs/${filter.key}", pageSize = SONGS_PAGE, keyOf = { it.key }, fetch = read)
+    // The count comes in a frame after the first songs do, so both together aren't more than the list keeps its place after.
+    var counted by remember(list) { mutableStateOf(list.atStart) }
+    LaunchedEffect(list, list.atStart) {
+        withFrameNanos {}
+        withFrameNanos {}
+        counted = list.atStart
+    }
+    // Where it is in the whole list, as in [rememberGridPlace], the count left out.
+    val state = rememberSaveable(
+        list,
+        saver = listSaver(
+            save = { state ->
+                val index = state.firstVisibleItemIndex
+                val key = state.layoutInfo.visibleItemsInfo.find { it.index == index }?.key
+                listOf(list.placeOf(key, index - if (counted) 1 else 0), state.firstVisibleItemScrollOffset)
+            },
+            restore = { (place, offset) -> LazyListState((place - list.first + if (counted) 1 else 0).coerceAtLeast(0), offset) },
+        ),
+    ) { LazyListState() }
+    LoadAhead(list, LIST_KEEPS_PLACE) { state.layoutInfo.visibleItemsInfo.run { (firstOrNull()?.index ?: 0)..(lastOrNull()?.index ?: 0) } }
+    ReportScrolled(state) { list.atStart }
     val chrome = LocalLibraryChrome.current
     Column {
         // One line for everything, to leave the room to the songs. With nothing to play the
@@ -452,7 +534,11 @@ private fun SongList(songs: FilterState, first: FocusRequester) {
             ActionButton(
                 "Play",
                 Icons.Play,
-                { actions.play(list.items.toList(), source = filter.source) },
+                {
+                    // From the top of the list, also when a letter led further down.
+                    if (list.atStart) actions.play(list.items.toList(), source = filter.source)
+                    else actions.playLoaded(source = filter.source) { api -> read(api, 1, SONGS_PAGE).items }
+                },
                 if (empty) Modifier else Modifier.focusRequester(first).focusProperties { if (menuEntry != null) left = menuEntry },
                 emphasized = true,
                 enabled = !empty,
@@ -472,17 +558,21 @@ private fun SongList(songs: FilterState, first: FocusRequester) {
         PagedState(list, if (filter.isDefault) "No songs yet" else "No songs match") {
             WithAlphabet(
                 list,
+                "songs",
                 filter.sort,
                 nameOf = { if (filter.sort.sort == "artist") it.artist else it.title },
                 // One past the count, which comes first in the list.
-                scrollTo = { state.scrollToItem(it + 1) },
+                scrollTo = {
+                    counted = list.atStart
+                    state.scrollToItem(if (counted) it + 1 else it)
+                },
             ) { letters ->
                 LazyColumn(
                     state = state,
                     contentPadding = PaddingValues(start = ScreenPadding - 14.dp, end = ScreenPadding, top = 6.dp, bottom = 48.dp),
                 ) {
                     // In the list, so it scrolls away with the songs.
-                    item("count") {
+                    if (counted) item("count") {
                         Text(
                             list.total?.let(::songCount).orEmpty(),
                             color = AurralColors.Subtle,
@@ -495,16 +585,16 @@ private fun SongList(songs: FilterState, first: FocusRequester) {
                             track,
                             onClick = { actions.play(list.items.toList(), index, source = filter.source) },
                             onLongClick = { actions.trackMenu(track, list.items.toList(), index, source = filter.source) },
-                            modifier = letters.item(index).onFocusChanged { focus ->
+                            modifier = letters.item(index) { it == 0 }.onFocusChanged { focus ->
                                 val info = state.layoutInfo
                                 val height = info.visibleItemsInfo.maxOfOrNull { it.size }
                                 if (focus.hasFocus && height != null) {
-                                    chrome?.focusOnRow(index, info.beforeContentPadding, height + info.mainAxisItemSpacing, info.viewportSize.height)
+                                    chrome?.focusOnRow(list.first + index, info.beforeContentPadding, height + info.mainAxisItemSpacing, info.viewportSize.height)
                                 }
                             },
                             showAlbum = true,
                             focusKey = "song:${track.key}",
-                            primary = index == 0,
+                            primary = index == 0 && list.atStart,
                         )
                     }
                 }
@@ -521,6 +611,7 @@ private fun GenreGrid() {
     }
     val data = genres.data
     val state = rememberLazyGridState()
+    val keys = rememberGridKeys(state)
     ReportScrolled(state)
     val chrome = LocalLibraryChrome.current
     when {
@@ -528,6 +619,7 @@ private fun GenreGrid() {
         data == null -> Loading()
         data.isEmpty() -> EmptyView("No genres yet", "Genres come from your files' tags.")
         else -> LazyVerticalGrid(
+            modifier = keys.grid,
             columns = GridCells.Adaptive(240.dp),
             state = state,
             contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 12.dp, bottom = 48.dp),
@@ -540,7 +632,7 @@ private fun GenreGrid() {
                     subtitle = "${genre.albums} albums · ${genre.tracks} songs",
                     icon = Icons.Library,
                     onClick = { nav.push(Route.Genre(genre.name)) },
-                    modifier = Modifier.width(240.dp).reportRow(chrome, state, index),
+                    modifier = Modifier.width(240.dp).then(keys.item(index)).reportRow(chrome, state, index),
                     focusKey = "genre:${genre.name}",
                     primary = index == 0,
                 )
@@ -685,7 +777,7 @@ private fun ReportScrolled(scrolled: () -> Boolean, overflow: () -> Int) {
 }
 
 @Composable
-internal fun ReportScrolled(state: androidx.compose.foundation.lazy.grid.LazyGridState) = ReportScrolled({ state.canScrollBackward }) {
+internal fun ReportScrolled(state: LazyGridState, atStart: () -> Boolean = { true }) = ReportScrolled({ state.canScrollBackward || !atStart() }) {
     val info = state.layoutInfo
     val row = info.visibleItemsInfo.maxOfOrNull { it.size.height } ?: return@ReportScrolled 0
     val rows = (info.totalItemsCount + info.maxSpan - 1) / info.maxSpan
@@ -693,15 +785,18 @@ internal fun ReportScrolled(state: androidx.compose.foundation.lazy.grid.LazyGri
 }
 
 @Composable
-private fun ReportScrolled(state: androidx.compose.foundation.lazy.LazyListState) = ReportScrolled({ state.canScrollBackward }) {
+private fun ReportScrolled(state: LazyListState, atStart: () -> Boolean = { true }) = ReportScrolled({ state.canScrollBackward || !atStart() }) {
     val info = state.layoutInfo
     if (info.visibleItemsInfo.isEmpty()) return@ReportScrolled 0
     val row = info.visibleItemsInfo.sumOf { it.size } / info.visibleItemsInfo.size
     info.totalItemsCount * (row + info.mainAxisItemSpacing) + info.beforeContentPadding + info.afterContentPadding - info.viewportSize.height
 }
 
+/** Whether the [index]th item is in the grid's first row. */
+private fun LazyGridState.inTopRow(index: Int) = index < layoutInfo.maxSpan
+
 /** Tells the Library's top area when focus comes to this item, the [index]th of [state]'s grid. */
-internal fun Modifier.reportRow(chrome: LibraryChrome?, state: androidx.compose.foundation.lazy.grid.LazyGridState, index: Int): Modifier =
+internal fun Modifier.reportRow(chrome: LibraryChrome?, state: LazyGridState, index: Int): Modifier =
     if (chrome == null) this else onFocusChanged { focus ->
         val info = state.layoutInfo
         // Not looked up among the visible items: focus gets to a row below the screen before the list scrolls there.

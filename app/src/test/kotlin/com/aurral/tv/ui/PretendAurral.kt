@@ -17,6 +17,15 @@ class PretendAurral : AutoCloseable {
     /** Hold back the saved queue until this opens, as a slow server does. */
     @Volatile var queueGate = CountDownLatch(0)
 
+    /** How many albums the Library has: from A to Z, a page at a time when there are more than six. */
+    @Volatile var albums = 6
+
+    /** A letter none of those albums are under: they are under the next one, or the one before Z. */
+    @Volatile var missing: Char? = null
+
+    /** How long each part of the Library takes to come, on a slow server. */
+    @Volatile var slowMs = 0L
+
     /** The album last played. */
     @Volatile var lastPlayed: Int? = null
 
@@ -52,6 +61,12 @@ class PretendAurral : AutoCloseable {
             val songs = (1..40).joinToString { """{"id":"$it","title":"Song $it","artistName":"Artist $it","available":true,"files":[{"id":"$it","available":true}]}""" }
             val artists = (1..40).joinToString { """{"id":"$it","name":"Artist $it"}""" }
             json("""{"page":1,"total":40,"hasMore":false,"tracks":[$songs],"artists":[$artists]}""")
+        } else if (request.url.queryParameter("kind") == "albums" && albums > 6) {
+            Thread.sleep(slowMs)
+            val page = request.url.queryParameter("page")!!.toInt()
+            val size = request.url.queryParameter("pageSize")!!.toInt()
+            val shown = (0 until albums).drop((page - 1) * size).take(size)
+            json("""{"kind":"albums","page":$page,"total":$albums,"hasMore":${page * size < albums},"albums":[${shown.joinToString { """{"id":"${it + 1}","title":"${albumTitle(it)}","albumArtist":"Artist"}""" }}]}""")
         } else {
             val albums = (1..6).map { """{"id":"$it","title":"Album $it","albumArtist":"Artist $it"}""" }
             val asked = request.url.queryParameter("albumId")
@@ -72,6 +87,9 @@ class PretendAurral : AutoCloseable {
         "/auth/logout" -> json("{}")
         else -> MockResponse(code = 404, body = """{"error":"not_found"}""")
     }
+
+    /** As many albums under each letter, in order. */
+    fun albumTitle(index: Int): String = "${('A' + index * 26 / albums).let { if (it != missing) it else if (it == 'Z') 'Y' else it + 1 }} album ${index.toString().padStart(4, '0')}"
 
     private fun json(body: String) = MockResponse(body = body)
 
