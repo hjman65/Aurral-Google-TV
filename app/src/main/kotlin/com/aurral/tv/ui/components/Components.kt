@@ -435,6 +435,8 @@ fun TrackRow(
     primary: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     status: String? = null,
+    /** The date it was added, in a playlist. */
+    added: String? = null,
 ) {
     val player = LocalPlayer.current
     val favorites = LocalApp.current.favorites
@@ -499,7 +501,10 @@ fun TrackRow(
             } else if (track.isPreview && track.isPlayable) {
                 Text("Preview", style = MaterialTheme.typography.labelMedium, color = AurralColors.Tertiary, modifier = Modifier.padding(horizontal = 12.dp))
             }
-            if (track.favoriteId in favorites) {
+            if (added != null) {
+                Text(added, style = MaterialTheme.typography.bodySmall, color = AurralColors.Subtle, maxLines = 1, modifier = Modifier.padding(horizontal = 12.dp))
+            }
+            if (track in favorites) {
                 Icon(Icons.Favorite, "Favorite", tint = AurralColors.Brand, modifier = Modifier.padding(horizontal = 8.dp).size(18.dp))
             }
             Text(

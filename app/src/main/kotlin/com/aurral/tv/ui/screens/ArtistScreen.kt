@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
@@ -37,11 +38,14 @@ import com.aurral.tv.core.artistImagePath
 import com.aurral.tv.core.favoriteEntityId
 import com.aurral.tv.core.releaseGroupCoverPath
 import com.aurral.tv.core.toTrack
+import com.aurral.tv.core.withPreview
+import com.aurral.tv.data.HiddenRelease
 import com.aurral.tv.data.query
 import com.aurral.tv.ui.AurralColors
 import com.aurral.tv.ui.Icons
 import com.aurral.tv.ui.LocalApp
 import com.aurral.tv.ui.LocalNavigator
+import com.aurral.tv.ui.LocalSession
 import com.aurral.tv.ui.components.ActionButton
 import com.aurral.tv.ui.components.ErrorView
 import com.aurral.tv.ui.components.Loading
@@ -56,6 +60,9 @@ import androidx.compose.foundation.layout.Column
 import com.aurral.tv.ui.components.TrackRow
 import com.aurral.tv.ui.nav.Route
 import com.aurral.tv.ui.rememberActions
+
+/** [notOwned] are the ids of those known not to be in the Library. */
+private data class AppearsOn(val releases: List<ReleaseGroup>, val notOwned: Set<String>)
 
 private data class LibrarySide(val artistId: String?, val artist: LibArtist?, val albums: List<LibAlbum>)
 
@@ -77,9 +84,19 @@ fun ArtistScreen(route: Route.Artist) {
 
     // The catalogue side, from MusicBrainz and Last.fm through Aurral. Each part may fail alone.
     val details = if (mbid != null) query("artist/details/$mbid", staleMs = 10 * 60_000) { api -> api.artistDetails(mbid) } else null
+    val wholeSongs = LocalSession.current.hasFeature("fullPreviews")
     val popular = if (mbid != null) query("artist/popular/$mbid", staleMs = 10 * 60_000) { api ->
         api.withoutMissingPreviews(api.artistPreview(mbid, route.name).map { it.toTrack(route.name, mbid) })
     } else null
+    // Looking for whole songs is slower, so the songs with only those join at the end, which leaves the rest in place.
+    val withoutClip = popular?.data.orEmpty().filter { !it.isPlayable }
+    val foundWhole = if (!wholeSongs || withoutClip.isEmpty()) null
+    else query("artist/popular/whole/$mbid", staleMs = 10 * 60_000) { api ->
+        api.withoutMissingPreviews(withoutClip.map { it.withPreview() }, wholeSongs = true).filter { it.isPlayable }
+    }
+    val popularSongs = popular?.data.orEmpty().filter { it.isPlayable }.let { clips ->
+        clips + foundWhole?.data.orEmpty().filter { whole -> clips.none { it.key == whole.key } }
+    }
     val deletions by LocalApp.current.libraryDeletions.collectAsState()
     val deletionsSeen = remember { deletions }
     LaunchedEffect(deletions) { if (deletions != deletionsSeen) popular?.refresh() }
@@ -96,10 +113,21 @@ fun ArtistScreen(route: Route.Artist) {
     val inLibrary = albums.isNotEmpty()
     val ownedGroups = albums.mapNotNull { it.releaseGroupMbid }.toSet()
     val ownedTitles = albums.map { titleKey(it.displayTitle) }.toSet()
+    val hiddenReleases by LocalApp.current.store.hiddenReleases.collectAsState()
+    val hidden = remember(hiddenReleases, mbid) { hiddenReleases.filter { it.artistMbid == mbid }.mapTo(HashSet()) { it.releaseId } }
     val discography = details?.data?.releaseGroups.orEmpty()
+        .filter { it.id !in hidden }
         .filter { it.id !in ownedGroups && titleKey(it.title) !in ownedTitles }
         .sortedByDescending { it.firstReleaseDate ?: "" }
     val catalogue = discography.groupBy { it.kind }
+    val appearances = if (!LocalSession.current.hasFeature("artistAppearsOnTracks")) null
+    else query("artist/lib/appearances/$libraryId/$mbid", staleMs = 30_000) { api -> api.artistAppearances(libraryId, mbid, name) }
+    val appearsOn = if (mbid != null) query("artist/appears/$mbid", staleMs = 10 * 60_000) { api ->
+        val releases = api.artistAppearsOn(mbid)
+        // Those the Library has can't be hidden, nor can any when that isn't known.
+        val lookup = runCatching { api.albumLookup(releases.map { it.id }) }.getOrNull()
+        AppearsOn(releases, releases.mapNotNull { it.id.takeIf { id -> lookup?.get(id)?.inLibrary == false || lookup != null && id !in lookup } }.toSet())
+    } else null
     val bio = details?.data?.let { it.bio ?: it.overview }?.takeIf { it.isNotBlank() }
 
     // Aurral calls every Library album an album, so its kind comes from the discography,
@@ -149,8 +177,7 @@ fun ArtistScreen(route: Route.Artist) {
                             actions.radio(name, artists = listOf(RadioArtist(libraryId, mbid, name)))
                         }, focusKey = "artist:radio")
                     } else {
-                        val clips = popular?.data.orEmpty()
-                        ActionButton("Play top songs", Icons.Play, { actions.play(clips) }, enabled = clips.isNotEmpty(), emphasized = true, focusKey = "artist:previews", primary = true)
+                        ActionButton("Play top songs", Icons.Play, { actions.play(popularSongs) }, enabled = popularSongs.isNotEmpty(), emphasized = true, focusKey = "artist:previews", primary = true)
                     }
                     if (favoriteId != null) {
                         val starred = favoriteId in favorites
@@ -178,7 +205,7 @@ fun ArtistScreen(route: Route.Artist) {
             }
         }
 
-        val top = popular?.data.orEmpty().filter { it.isPlayable }.take(5)
+        val top = popularSongs.take(5)
         if (top.isNotEmpty()) {
             // One section, so its heading stays on screen while focus goes down its songs.
             item("popular") {
@@ -206,6 +233,30 @@ fun ArtistScreen(route: Route.Artist) {
             item("catalogue:$kind") { ReleaseShelf(kind.plural, list, name, mbid) }
         }
 
+        val albumIds = albums.mapTo(HashSet()) { it.id }
+        val ownedAppearances = appearances?.data.orEmpty().filter { it.libraryAlbumId !in albumIds }
+        if (ownedAppearances.isNotEmpty()) {
+            item("appearances") {
+                Shelf("Appears on in your Library", Modifier.wholeSection()) {
+                    itemsIndexed(ownedAppearances, key = { _, track -> track.key }) { index, track ->
+                        MediaCard(
+                            title = track.title,
+                            subtitle = listOfNotNull(track.artist, track.album).joinToString(" · "),
+                            artwork = track.artworkUrl,
+                            placeholder = Icons.Note,
+                            onClick = { actions.play(ownedAppearances, index) },
+                            onLongClick = { actions.trackMenu(track, ownedAppearances, index) },
+                            focusKey = "artist:appearance:${track.key}",
+                        )
+                    }
+                }
+            }
+        }
+        val others = appearsOn?.data?.releases.orEmpty().filter { it.id !in groupsById && it.id !in hidden }
+        if (others.isNotEmpty()) {
+            item("appears-on") { ReleaseShelf("Appears on", others, name, mbid, byOthers = true, canHide = appearsOn?.data?.notOwned.orEmpty()) }
+        }
+
         val similarArtists = similar?.data.orEmpty()
         if (similarArtists.isNotEmpty()) {
             item("similar") {
@@ -220,17 +271,27 @@ fun ArtistScreen(route: Route.Artist) {
     } }
 }
 
+/** [canHide] are the releases that can be taken off the page; null for all of them. */
 @Composable
-private fun ReleaseShelf(title: String, releases: List<ReleaseGroup>, artistName: String, artistMbid: String?) {
+private fun ReleaseShelf(title: String, releases: List<ReleaseGroup>, artistName: String, artistMbid: String?, byOthers: Boolean = false, canHide: Set<String>? = null) {
     val nav = LocalNavigator.current
+    val actions = rememberActions()
     Shelf(title, Modifier.wholeSection()) {
         items(releases, key = { it.id }) { release ->
+            val credit = release.credits.firstOrNull().takeIf { byOthers }
+            val by = if (byOthers) credit?.name.orEmpty() else artistName
+            val open = {
+                nav.push(Route.Album(releaseGroupMbid = release.id, title = release.title, artist = by, artistMbid = if (byOthers) credit?.artist?.id else artistMbid))
+            }
             MediaCard(
                 title = release.title,
-                subtitle = listOfNotNull(release.year, release.secondaryTypes.firstOrNull() ?: release.primaryType).joinToString(" · "),
-                artwork = releaseGroupCoverPath(release.id, artistName, release.title),
-                onClick = {
-                    nav.push(Route.Album(releaseGroupMbid = release.id, title = release.title, artist = artistName, artistMbid = artistMbid))
+                subtitle = (if (byOthers) listOfNotNull(by.ifBlank { null }, release.year) else listOfNotNull(release.year, release.secondaryTypes.firstOrNull() ?: release.primaryType))
+                    .joinToString(" · "),
+                artwork = releaseGroupCoverPath(release.id, by, release.title),
+                onClick = open,
+                onLongClick = if (artistMbid == null || canHide != null && release.id !in canHide) null
+                else {
+                    { actions.releaseMenu(HiddenRelease(artistMbid, artistName, release.id, release.title), if (byOthers) "$artistName isn't on this" else "Not by this artist", open) }
                 },
                 focusKey = "artist:release:${release.id}",
             )

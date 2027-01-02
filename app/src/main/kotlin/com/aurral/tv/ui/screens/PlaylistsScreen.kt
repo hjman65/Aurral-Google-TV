@@ -19,10 +19,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.aurral.tv.core.PlaylistJob
+import com.aurral.tv.core.byAdded
 import com.aurral.tv.core.toTrack
+import com.aurral.tv.data.LibraryFilter
 import com.aurral.tv.data.Query
 import com.aurral.tv.data.friendly
 import com.aurral.tv.data.query
@@ -36,6 +42,7 @@ import com.aurral.tv.ui.components.ActionButton
 import com.aurral.tv.ui.components.EmptyView
 import com.aurral.tv.ui.components.ErrorView
 import com.aurral.tv.ui.components.Loading
+import com.aurral.tv.ui.components.rememberFocusGiver
 import com.aurral.tv.ui.components.rememberGridKeys
 import com.aurral.tv.ui.components.MediaCard
 import com.aurral.tv.ui.components.MenuItem
@@ -51,75 +58,50 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.text.DateFormat
+import java.util.Date
 
-/** Ways to find new music: the user's flows first, then Browse playlists by category. Made for you lives on Home. */
+/** Ways to find new music: what to browse by, then rows of playlists. Flows and Made for you live on Home. */
 @Composable
 fun DiscoverScreen() {
-    val nav = LocalNavigator.current
-    val api = LocalApi.current
-    val canOpenPlaylists = LocalSession.current.user?.canOpenPlaylists != false
-    val mine = query("playlists/status", staleMs = 15_000) { if (canOpenPlaylists) it.playlists() else null }
-    val browse = query("browse/shelf", staleMs = 10 * 60_000) { it.browseShelf() }
-
-    val status = mine.data
-    val flows = status?.flows.orEmpty()
-    val categories = browse.data?.categories.orEmpty().filter { it.playlists.isNotEmpty() }
-    if (flows.isEmpty() && browse.data == null) {
-        val error = browse.error ?: mine.error
-        return if (error != null && !browse.loading && !mine.loading) ErrorView(error, { mine.refresh(); browse.refresh() }) else Loading()
+    val aurrals = LocalSession.current.hasFeature("nativePlaylists")
+    val explore = query(if (aurrals) "browse/explore" else "browse/none", staleMs = 10 * 60_000) { if (aurrals) it.explorePage() else null }
+    // Home loads the same shelf.
+    val shelf = query(if (aurrals) "browse/none" else "browse/shelf", staleMs = 10 * 60_000) { if (aurrals) null else it.browseShelf() }
+    val ways = explore.data?.ways().orEmpty()
+    val categories = (if (aurrals) explore.data?.sections else shelf.data?.categories)?.filter { it.playlists.isNotEmpty() }
+    if (categories == null) {
+        val browse = if (aurrals) explore else shelf
+        val error = browse.error
+        return if (error != null && !browse.loading) ErrorView(error, browse::refresh) else Loading()
     }
 
     // The page title rides with the first shelf, so it stays on screen there.
     val title: @Composable () -> Unit = { ScreenTitle("Discover", Modifier.padding(bottom = 6.dp)) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     SectionAtTopScrolling { LazyColumn(Modifier.fillMaxSize().coverAboveSection(listState), state = listState, contentPadding = PaddingValues(top = TitleTop, bottom = 240.dp)) {
-        if (flows.isEmpty() && categories.isEmpty()) item("title") { title() }
-        if (flows.isNotEmpty()) {
-            item("flows") {
-                Shelf("Flows", Modifier.wholeSection(), above = title) {
-                    items(flows, key = { it.id }) { flow ->
-                        val stats = status?.flowStats?.get(flow.id)
-                        MediaCard(
-                            title = flow.name,
-                            subtitle = listOfNotNull(
-                                if (flow.enabled) "Flow" else "Flow · paused",
-                                stats?.done?.takeIf { it > 0 }?.let { songCount(it) },
-                            ).joinToString(" · "),
-                            artwork = api.flowArtworkPath(flow.id, flow.artworkRevision),
-                            placeholder = Icons.Playlists,
-                            onClick = { nav.push(Route.Playlist(flow.id, flow.name, isFlow = true)) },
-                            focusKey = "pl:flow:${flow.id}",
-                            primary = flow == flows.first(),
-                        )
-                    }
+        if (ways.isNotEmpty()) {
+            item("ways") {
+                Shelf("Browse by", Modifier.wholeSection(), above = title) {
+                    items(ways, key = { it.id }) { TopicCard(it, "pl:way:${it.id}", primary = it == ways.first()) }
                 }
             }
-        }
-        val browseError = browse.error
-        if (browse.data == null && browseError != null && !browse.loading) {
-            item("browse-error") { ErrorView(browseError, browse::refresh, Modifier.padding(vertical = 24.dp)) }
-        } else if (browse.data != null && categories.isEmpty() && flows.isEmpty()) {
+        } else if (categories.isEmpty()) {
             item("none") {
-                EmptyView("Nothing to discover yet", "Make a flow in Aurral's web app, or check back once Aurral can reach its sources.", Modifier.padding(vertical = 24.dp))
+                title()
+                EmptyView("Nothing to discover yet", "Check back once Aurral can reach its sources.", Modifier.padding(vertical = 24.dp))
             }
         }
         categories.forEachIndexed { index, category ->
             item("cat:${category.id}") {
-                Shelf(category.name, Modifier.wholeSection(), above = title.takeIf { flows.isEmpty() && index == 0 }) {
-                    items(category.playlists, key = { "${it.provider}:${it.id}" }) {
-                        BrowsePlaylistCard(
-                            it,
-                            "pl:cat:${category.id}:${it.provider}:${it.id}",
-                            primary = flows.isEmpty() && index == 0 && it == category.playlists.first(),
-                        )
-                    }
-                }
+                val first = ways.isEmpty() && index == 0
+                PlaylistShelf(category, above = title.takeIf { first }, primary = first)
             }
         }
     } }
 }
 
-/** The playlists the user keeps and adds songs to, as the Library's Playlists tab. Flows are on Discover. */
+/** The playlists the user keeps and adds songs to, as the Library's Playlists tab. Flows are on Home. */
 @Composable
 internal fun PlaylistGrid() {
     val nav = LocalNavigator.current
@@ -210,11 +192,22 @@ fun PlaylistScreen(route: Route.Playlist) {
     var order by remember { mutableStateOf<List<String>?>(null) }
     var saveOrder by remember { mutableStateOf<Job?>(null) }
     RefreshOnPlaylistChange(status, jobs)
-    val list = remember(jobs.data, removed, order) {
+    // Only how this TV shows and plays it; the playlist keeps its own order.
+    val sortButton = remember { FocusRequester() }
+    val giveFocus = rememberFocusGiver()
+    val sortKey = "playlist/${route.id}"
+    var sort by remember { mutableStateOf(app.store.libraryFilter(sortKey)) }
+    val hasDates = jobs.data.orEmpty().any { it.addedAt != null }
+    val byDate = hasDates && sort.sort == "added"
+    val list = remember(jobs.data, removed, order, byDate, sort) {
         val places = order?.withIndex()?.associate { (place, id) -> id to place }
         jobs.data.orEmpty().filterNot { it.id in removed }.let { left ->
             if (places == null) left else left.sortedBy { places[it.id] ?: Int.MAX_VALUE }
-        }
+        }.let { if (byDate) it.byAdded(newestFirst = sort.direction == "desc") else it }
+    }
+    val dates = remember(list) {
+        val format = DateFormat.getDateInstance(DateFormat.MEDIUM)
+        list.map { job -> job.addedAt?.let { format.format(Date(it)) } }
     }
     val tracks = list.map { it.toTrack(recordHistory) }
     val labels = list.associate { "job:${it.id}" to it.statusLabel() }
@@ -293,7 +286,7 @@ fun PlaylistScreen(route: Route.Playlist) {
         if (editable == null || editable.isSynced) return emptyList()
         val job = list[index]
         return listOfNotNull(
-            MenuItem("Move", Icons.Move) { moveMenu(job, index, list.lastIndex) }.takeIf { list.size > 1 },
+            MenuItem("Move", Icons.Move) { moveMenu(job, index, list.lastIndex) }.takeIf { list.size > 1 && !byDate },
             MenuItem("Remove from playlist", Icons.Delete) { remove(job) },
         )
     }
@@ -315,9 +308,32 @@ fun PlaylistScreen(route: Route.Playlist) {
             ) {
                 ActionButton("Play", Icons.Play, { actions.play(tracks) }, emphasized = true, enabled = ready > 0, focusKey = "playlist:play", primary = true)
                 ActionButton("Shuffle", Icons.Shuffle, { actions.play(tracks, shuffle = true) }, enabled = ready > 0, focusKey = "playlist:shuffle")
+                if (actions.canPlaylistRadio) {
+                    val name = flow?.name ?: playlist?.name ?: route.name
+                    ActionButton("Radio", Icons.Radio, { actions.radio(name, playlistId = route.id) }, enabled = list.isNotEmpty(), focusKey = "playlist:radio")
+                }
+                if (hasDates && list.size > 1) {
+                    val orders = listOf(
+                        "Playlist order" to LibraryFilter(),
+                        "Newest added first" to LibraryFilter(sort = "added", direction = "desc"),
+                        "Oldest added first" to LibraryFilter(sort = "added", direction = "asc"),
+                    )
+                    val now = orders.firstOrNull { it.second == sort } ?: orders.first()
+                    // Short, for all the buttons to fit on one line.
+                    val label = if (!byDate) "Sort" else if (sort.direction == "desc") "Newest first" else "Oldest first"
+                    ActionButton(label, Icons.Sort, {
+                        menu.show("Order of songs", orders.map { (label, choice) ->
+                            MenuItem(label, if (choice == now.second) Icons.Check else null) {
+                                sort = choice
+                                app.store.saveLibraryFilter(sortKey, choice)
+                                giveFocus(sortButton)
+                            }
+                        })
+                    }, Modifier.focusRequester(sortButton), focusKey = "playlist:sort")
+                }
                 if (editable != null && editable.isManagedBy(session.user)) {
-                    ActionButton("Rename", Icons.Edit, { actions.renamePlaylist(editable) }, focusKey = "playlist:rename")
-                    ActionButton("Delete", Icons.Delete, { actions.deletePlaylist(editable) { if (nav.current == route) nav.pop() } }, focusKey = "playlist:delete")
+                    ActionButton(null, Icons.Edit, { actions.renamePlaylist(editable) }, Modifier.semantics { contentDescription = "Rename" }, focusKey = "playlist:rename")
+                    ActionButton(null, Icons.Delete, { actions.deletePlaylist(editable) { if (nav.current == route) nav.pop() } }, Modifier.semantics { contentDescription = "Delete" }, focusKey = "playlist:delete")
                 }
                 if (flow != null && session.user?.canOpenPlaylists == true) {
                     ActionButton(
@@ -353,6 +369,7 @@ fun PlaylistScreen(route: Route.Playlist) {
             onMenu = { actions.trackMenu(tracks[it], tracks, it, editItems(it)) },
             showAlbum = true,
             status = { labels[it.key] },
+            added = { dates[it] },
         )
     } }
 }

@@ -143,6 +143,21 @@ fun SettingsScreen() {
                 opensPage = true,
             )
         }
+        item("hidden") {
+            val hidden by app.store.hiddenReleases.collectAsState()
+            SettingRow(
+                "Hidden albums",
+                value = if (hidden.isEmpty()) "None" else "${hidden.size}",
+                body = "Albums you took off an artist's page because they aren't theirs",
+                icon = Icons.Album,
+                onClick = {
+                    if (hidden.isEmpty()) app.toaster.show("None yet. Hold OK on an album you don't have, on an artist's page, to hide it.")
+                    else nav.push(Route.SettingsPage(PAGE_HIDDEN))
+                },
+                focusKey = "settings:hidden",
+                opensPage = true,
+            )
+        }
         item("server") {
             SettingRow(
                 "Server",
@@ -281,6 +296,7 @@ internal const val PAGE_IDLE = "idle"
 internal const val PAGE_HOME = "home"
 internal const val PAGE_SERVER = "server"
 internal const val PAGE_PROBLEMS = "problems"
+internal const val PAGE_HIDDEN = "hidden"
 internal const val PAGE_LICENCES = "licences"
 
 /** The Discover sections Home can show, with their names on the TV. */

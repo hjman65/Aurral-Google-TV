@@ -7,10 +7,11 @@ import androidx.media3.exoplayer.ExoPlayer
 import com.aurral.tv.AurralTvApp
 import com.aurral.tv.core.AurralApi
 import com.aurral.tv.core.HeldPlay
+import com.aurral.tv.core.NewSongs
 import com.aurral.tv.core.PlayTracker
 import com.aurral.tv.core.Session
 import com.aurral.tv.core.Track
-import com.aurral.tv.core.toTrack
+import com.aurral.tv.core.isWholeOnly
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -148,12 +149,16 @@ class PlaybackReporter(private val app: AurralTvApp, private var player: ExoPlay
         val seeds = played.mapNotNull { it.libraryTrackId }.takeLast(5)
         if (seeds.isEmpty()) return
         val exclude = tracks.mapNotNull { it.libraryTrackId }
+        // Radio that had new songs goes on with them. After an album or playlist it stays in the Library.
+        val inQueue = tracks.filter { it.isWholeOnly }
+        val newSongEvery = if (inQueue.isEmpty()) NewSongs.OFF else app.newSongEvery
+        val heard = app.missingNewSongs + inQueue.mapNotNull { it.trackMbid }
         extending = true
         app.scope.launch {
             try {
-                val more = api.radio(trackIds = seeds, exclude = exclude, limit = 20)
+                val more = api.radio(trackIds = seeds, exclude = exclude, limit = 20, newSongEvery = newSongEvery, heard = heard)
                 val options = MediaItems.options(app)
-                val items = more.map { MediaItems.build(it.toTrack(), api, options, fromRadio = true) }
+                val items = more.map { MediaItems.build(it, api, options, fromRadio = true) }
                 // Meanwhile the queue may have been cleared for another user, or grown on its own.
                 val left = player.mediaItemCount - 1 - player.currentMediaItemIndex
                 if (items.isNotEmpty() && player.mediaItemCount > 0 && left <= 1 && app.api.value === api) {

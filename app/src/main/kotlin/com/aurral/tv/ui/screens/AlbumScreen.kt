@@ -44,6 +44,7 @@ import com.aurral.tv.core.LibAlbum
 import com.aurral.tv.core.LibTrack
 import com.aurral.tv.core.ReleaseGroupDetails
 import com.aurral.tv.core.Track
+import com.aurral.tv.core.withPreview
 import com.aurral.tv.core.favoriteEntityId
 import com.aurral.tv.core.releaseGroupCoverPath
 import com.aurral.tv.core.toTrack
@@ -134,6 +135,7 @@ fun LazyListScope.trackList(
     onMenu: (Int) -> Unit,
     showAlbum: Boolean = false,
     status: (Track) -> String? = { null },
+    added: (Int) -> String? = { null },
 ) {
     itemsIndexed(tracks, key = { index, track -> "$keyPrefix:$index:${track.key}" }) { index, track ->
         Box(Modifier.padding(start = ScreenPadding - 14.dp, end = ScreenPadding)) {
@@ -145,6 +147,7 @@ fun LazyListScope.trackList(
                 showAlbum = showAlbum,
                 focusKey = "$keyPrefix:$index",
                 status = status(track),
+                added = added(index),
             )
         }
     }
@@ -189,9 +192,19 @@ private fun LibraryAlbum(albumId: String, route: Route.Album) {
     }
     val data = loaded.data ?: return if (loaded.error != null) ErrorView(loaded.error!!, loaded::refresh) else Loading(holdFocus = true)
     val album = data.album
-    val tracks = data.tracks
+    val wholeSongs = LocalSession.current.hasFeature("fullPreviews")
+    // Missing songs have previews. Ones Aurral finds none for stop offering it when checked.
+    val checked = if (data.tracks.all { it.isPlayable }) null
+    else query("album/previews/$albumId", staleMs = 10 * 60_000) { api ->
+        api.withoutMissingPreviews(data.tracks.filter { !it.isPlayable }.map { it.withPreview() }, wholeSongs).filter { !it.isPlayable }.map { it.key }
+    }
+    val without = checked?.data.orEmpty()
+    val tracks = remember(data.tracks, without) { data.tracks.map { if (it.key in without) it else it.withPreview() } }
+    // The album plays what there is of it; previews only stand in when that is nothing.
+    val files = tracks.filter { it.streamPath != null }
+    val playing = files.ifEmpty { tracks }
     val favoriteId = album?.identityKey?.let { favoriteEntityId("album", it) }
-    val missing = tracks.count { !it.isPlayable }
+    val missing = tracks.size - files.size
     val artistMbid = tracks.firstNotNullOfOrNull { it.artistMbid } ?: route.artistMbid
 
     StillWhenVisibleScrolling { LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp)) {
@@ -208,8 +221,8 @@ private fun LibraryAlbum(albumId: String, route: Route.Album) {
                     if (missing > 0) "$missing not downloaded yet" else null,
                 ).joinToString(" · "),
             ) {
-                ActionButton("Play", Icons.Play, { actions.play(tracks) }, emphasized = true, focusKey = "album:play", primary = true)
-                ActionButton("Shuffle", Icons.Shuffle, { actions.play(tracks, shuffle = true) }, focusKey = "album:shuffle")
+                ActionButton(if (files.isEmpty() && tracks.any { it.isPlayable }) "Play previews" else "Play", Icons.Play, { actions.play(playing) }, emphasized = true, focusKey = "album:play", primary = true)
+                ActionButton("Shuffle", Icons.Shuffle, { actions.play(playing, shuffle = true) }, focusKey = "album:shuffle")
                 ActionButton("Radio", Icons.Radio, { actions.radio(album?.displayTitle ?: route.title, albumIds = listOf(albumId)) }, focusKey = "album:radio")
                 if (album != null && missing > 0 && actions.canDownloadMissing(album, artistMbid)) {
                     ActionButton("Download missing", Icons.Download, {
@@ -240,7 +253,14 @@ private fun LibraryAlbum(albumId: String, route: Route.Album) {
             "albumtrack",
             tracks,
             numbered = true,
-            onPlay = { actions.play(tracks, it) },
+            onPlay = { index ->
+                val track = tracks[index]
+                when {
+                    track.streamPath != null -> actions.play(files, files.indexOf(track))
+                    track.isPlayable -> actions.play(tracks, index)
+                    else -> actions.trackMenu(track)
+                }
+            },
             onMenu = { actions.trackMenu(tracks[it], tracks, it) },
             status = { if (it.isPlayable) null else "Missing" },
         )
@@ -270,7 +290,7 @@ private fun CatalogAlbum(mbid: String, route: Route.Album) {
 
     val release = data.release
     // The list shows at once; songs Aurral finds no preview for stop offering one when checked.
-    val checked = query("release/previews/$mbid", staleMs = 10 * 60_000) { api -> api.withoutMissingPreviews(data.tracks) }
+    val checked = query("release/previews/$mbid", staleMs = 10 * 60_000) { api -> api.withoutMissingPreviews(data.tracks, session.hasFeature("fullPreviews")) }
     val tracks = checked.data ?: data.tracks
     val artistMbid = release.artistMbid ?: route.artistMbid
     val title = release.title.ifBlank { route.title }

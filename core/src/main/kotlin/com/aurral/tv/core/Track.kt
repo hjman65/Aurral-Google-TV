@@ -1,10 +1,12 @@
 package com.aurral.tv.core
 
 import kotlinx.serialization.Serializable
+import kotlin.random.Random
 
 /**
  * One thing the player can play: a Library track, a flow or playlist song, or
- * a 30-second preview clip of a song that isn't in the Library.
+ * a preview of a song that isn't in the Library: all of it when the server can
+ * find it ([wholePreviewPath]), or else a 30-second clip.
  *
  * Paths are as Aurral gives them: [streamPath] is relative to `/api`
  * (`/library/stream/…`, `/playlists/stream/…`), and [artworkUrl] and
@@ -129,6 +131,88 @@ fun QueueTrack.toTrack(): Track = Track(
 )
 
 /**
+ * What starring this song is called when the Library doesn't have it: by its recording, as
+ * Aurral does, so it is still the same favorite once the Library gets the song. Null for one
+ * that is in the Library, or that Aurral has no recording for.
+ */
+val Track.savedSongId: String?
+    get() = trackMbid?.takeIf { (favoriteId == null || starringDownloads) && libraryTrackId == null && streamPath == null && isMbid(it) && title.isNotBlank() && artist.isNotBlank() }
+        ?.let { savedSongId(it) }
+
+internal fun savedSongId(mbid: String) = favoriteEntityId("song", "recording:${mbid.lowercase()}")
+
+/**
+ * Whether starring this song by its [Track.favoriteId] has Aurral download it: that id is a place
+ * in a flow or playlist, and the song there has no file yet, so Aurral first gets one for the Library.
+ */
+val Track.starringDownloads: Boolean
+    get() = streamPath == null && libraryTrackId == null && favoriteId?.let { it.startsWith("flow-song:") || it.startsWith("shared-song:") } == true
+
+/** A favorite the Library doesn't have, which plays as a preview. */
+fun SavedFavorite.toTrack(): Track = Track(
+    key = "clip:$id",
+    title = name,
+    artist = artistName,
+    album = albumName,
+    artworkUrl = albumId?.let { releaseGroupCoverPath(it, artistName, albumName) },
+    durationMs = durationMs,
+    artistMbid = artistId,
+    albumMbid = albumId,
+    trackMbid = id,
+    reportPlays = false,
+).withPreview()
+
+/**
+ * With a preview to play when there is no file, such as for a song the Library lists but is
+ * missing. Aurral looks it up by name, so there may turn out to be none.
+ */
+fun Track.withPreview(): Track {
+    if (isPlayable || artist.isBlank() || title.isBlank()) return this
+    val query = buildList {
+        add("artist=${urlQuery(artist)}")
+        add("track=${urlQuery(title)}")
+        durationMs?.takeIf { it > 0 }?.let { add("durationMs=$it") }
+        album?.takeIf { it.isNotBlank() }?.let { add("album=${urlQuery(it)}") }
+    }
+    return copy(previewUrl = "/api/deezer/preview?" + query.joinToString("&"))
+}
+
+/** One of radio's new songs, which the Library doesn't have: the server streams all of it, or answers 404. */
+internal fun QueueTrack.toNewSong(): Track? {
+    val whole = streamPath?.let { "/api$it" }?.takeIf { it.startsWith(WHOLE_PREVIEW) } ?: return null
+    return toTrack().copy(key = "clip:$id", streamPath = null, previewUrl = whole, reportPlays = false)
+}
+
+/** How often radio has a new song: every so many songs, or one of these. */
+object NewSongs {
+    const val OFF = 0
+    const val RANDOM = -1
+}
+
+/** The most Library songs between two new ones when they come at random, for one in five or so over time. */
+private const val MOST_BETWEEN = 7
+
+/**
+ * A station of at most [limit] of Library [tracks], with one of the new [songs] as every
+ * [every]th, or at random places ([NewSongs.RANDOM]). It ends with the Library's songs,
+ * rather than going on with new ones alone.
+ */
+internal fun <T> mixNewSongs(tracks: List<T>, songs: List<T>, every: Int, limit: Int, random: Random = Random): List<T> {
+    if (tracks.isEmpty()) return songs.take(limit)
+    val library = ArrayDeque(tracks)
+    val new = ArrayDeque(songs)
+    val station = ArrayList<T>(limit)
+    while (station.size < limit && library.isNotEmpty()) {
+        val between = if (every == NewSongs.RANDOM) random.nextInt(1, MOST_BETWEEN + 1) else every - 1
+        repeat(between.coerceAtLeast(1)) {
+            if (station.size < limit) library.removeFirstOrNull()?.let { station += it }
+        }
+        if (station.size < limit && library.isNotEmpty()) new.removeFirstOrNull()?.let { station += it }
+    }
+    return station
+}
+
+/**
  * A flow or playlist song. A finished one plays its file; a `saved` one
  * (picked but not downloaded) redirects to its preview clip; others don't play.
  */
@@ -162,6 +246,9 @@ fun BrowseTrack.toTrack(index: Int): Track =
             previewUrl = previewUrl,
             artworkUrl = artworkUrl,
             durationMs = durationMs,
+            artistMbid = artistMbid,
+            albumMbid = albumMbid,
+            trackMbid = trackMbid,
             reportPlays = false,
         )
 
@@ -208,6 +295,41 @@ fun ReleaseGroupTrack.toTrack(release: ReleaseGroupDetails): Track = Track(
     trackMbid = id,
     reportPlays = false,
 )
+
+private val MBID = Regex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+
+internal fun isMbid(id: String): Boolean = MBID.matches(id)
+
+/** Streams a whole song the Library doesn't have, on a server with `fullPreviews`. */
+private const val WHOLE_PREVIEW = "/api/previews?"
+
+/** The longest name the server takes. */
+private const val MOST_NAME = 500
+
+/** Whether the only address this song has is that of the whole song, as in a phone's radio, so there is no clip to fall back to. */
+val Track.isWholeOnly: Boolean get() = streamPath == null && previewUrl?.startsWith(WHOLE_PREVIEW) == true
+
+/**
+ * Server path of the whole of a song that has only a preview. It answers 404
+ * when the song can't be found, and then there is still the clip. Null for a
+ * song with a file, and for a link to another site, which may be to a recording
+ * the server wouldn't find.
+ */
+fun Track.wholePreviewPath(): String? {
+    if (isWholeOnly) return previewUrl
+    if (streamPath != null || previewUrl?.startsWith("/api/") != true) return null
+    val byArtist = artist.trim().take(MOST_NAME).ifEmpty { return null }
+    val name = title.trim().take(MOST_NAME).ifEmpty { return null }
+    val query = buildList {
+        add("artistName=${urlQuery(byArtist)}")
+        add("trackName=${urlQuery(name)}")
+        album?.trim()?.take(MOST_NAME)?.ifEmpty { null }?.let { add("albumName=${urlQuery(it)}") }
+        // The server refuses the request over an id of another kind.
+        trackMbid?.takeIf(MBID::matches)?.let { add("trackMbid=$it") }
+        durationMs?.takeIf { it > 0 }?.let { add("durationMs=$it") }
+    }
+    return WHOLE_PREVIEW + query.joinToString("&")
+}
 
 /** Server path of a release group's cover, which redirects to the image. */
 fun releaseGroupCoverPath(mbid: String, artist: String? = null, title: String? = null): String {

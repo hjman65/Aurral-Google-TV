@@ -31,6 +31,7 @@ import androidx.tv.material3.Text
 import com.aurral.tv.core.CatalogAlbum
 import com.aurral.tv.core.CatalogArtist
 import com.aurral.tv.core.CatalogSearch
+import com.aurral.tv.core.CatalogTrack
 import com.aurral.tv.core.LibrarySearch
 import com.aurral.tv.core.LibrarySearchAlbum
 import com.aurral.tv.core.LibrarySearchArtist
@@ -38,8 +39,11 @@ import com.aurral.tv.core.LibrarySearchPlaylist
 import com.aurral.tv.core.Track
 import com.aurral.tv.core.VoiceRequest
 import com.aurral.tv.core.releaseGroupCoverPath
+import com.aurral.tv.core.songsFor
 import com.aurral.tv.core.toTrack
+import com.aurral.tv.core.withPreview
 import com.aurral.tv.data.friendly
+import com.aurral.tv.data.query
 import com.aurral.tv.ui.AurralColors
 import com.aurral.tv.ui.Icons
 import com.aurral.tv.ui.LocalApi
@@ -67,6 +71,11 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** How long after the other results the wider search is asked for, which MusicBrainz limits to one a second. */
+private const val WIDEN_AFTER_MS = 700L
+
+private const val CHECK_PREVIEWS_AFTER_MS = 1_500L
+
 /** What a search found, sorted into what the screen shows. */
 private data class Results(
     val query: String,
@@ -89,7 +98,14 @@ private data class Results(
 }
 
 /** Sorts the answers off the main thread, once, so drawing the screen only reads them. */
-private suspend fun resultsOf(query: String, library: LibrarySearch?, catalog: CatalogSearch?, complete: Boolean, error: String? = null): Results =
+private suspend fun resultsOf(
+    query: String,
+    library: LibrarySearch?,
+    catalog: CatalogSearch?,
+    complete: Boolean,
+    error: String? = null,
+    wider: List<CatalogTrack> = emptyList(),
+): Results =
     withContext(Dispatchers.Default) {
         val found = catalog?.takeIf { it.status != "unavailable" }
         val ownedArtists = library?.artists.orEmpty()
@@ -102,7 +118,7 @@ private suspend fun resultsOf(query: String, library: LibrarySearch?, catalog: C
             playlists = library?.playlists.orEmpty(),
             newArtists = found?.artists.orEmpty().filter { !it.inLibrary && it.name.lowercase() !in ownedNames },
             newAlbums = found?.albums.orEmpty().filter { !it.inLibrary && it.id != null },
-            newTracks = found?.tracks.orEmpty().filter { !it.inLibrary }.map { it.toTrack() },
+            newTracks = songsFor(query, found?.tracks.orEmpty(), wider).map { it.toTrack().withPreview() },
             complete = complete,
             catalogFailed = catalog == null,
             catalogUnavailable = catalog?.status == "unavailable",
@@ -169,7 +185,19 @@ fun SearchScreen() {
                 delay(300)
                 val catalog = runCatching { api.searchCatalog(q) }.getOrNull()
                 val lib = library.await()
-                val all = resultsOf(q, lib.getOrNull(), catalog, complete = true, error = lib.exceptionOrNull()?.friendly())
+                val error = lib.exceptionOrNull()?.friendly()
+                val widens = session.hasFeature("musicbrainzSearchFallback") && q.length > 2
+                if (widens) {
+                    // Results from before have the wider search's songs, which would go and come back.
+                    if (shown != turn || results?.complete != true) {
+                        lastCatalog = catalog
+                        shown = turn
+                        results = resultsOf(q, lib.getOrNull(), catalog, complete = false, error = error)
+                    }
+                    delay(WIDEN_AFTER_MS)
+                }
+                val wider = if (widens) runCatching { api.searchWiderSongs(q) }.getOrNull().orEmpty() else emptyList()
+                val all = resultsOf(q, lib.getOrNull(), catalog, complete = true, error = error, wider = wider)
                 if (all.error == null && !all.catalogFailed) app.cache.put(cacheKey(q), all)
                 lastCatalog = catalog
                 shown = turn
@@ -205,7 +233,16 @@ fun SearchScreen() {
     val playlists = r?.playlists.orEmpty()
     val newArtists = r?.newArtists.orEmpty()
     val newAlbums = r?.newAlbums.orEmpty()
-    val newTracks = r?.newTracks.orEmpty()
+    val newTracks = r?.newTracks.orEmpty().let { found ->
+        // They can play at once; songs Aurral finds no preview for stop offering one when checked.
+        // That waits until the typing is over, as Apple soon refuses a server that asks a lot.
+        val without = if (r?.complete != true || found.isEmpty()) null
+        else query("search/previews/${found.joinToString(",") { it.key }}", staleMs = 10 * 60_000) { api ->
+            delay(CHECK_PREVIEWS_AFTER_MS)
+            api.withoutMissingPreviews(found, session.hasFeature("fullPreviews")).filter { !it.isPlayable }.map { it.key }
+        }
+        found.map { if (it.key in without?.data.orEmpty()) it.copy(previewUrl = null) else it }
+    }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 28.dp, bottom = 48.dp)) {
         item("field") {
@@ -324,15 +361,15 @@ fun SearchScreen() {
             }
         }
         if (newTracks.isNotEmpty()) {
-            itemsIndexed(newTracks.take(8), key = { _, t -> "c:${t.key}" }, contentType = { i, _ -> if (i == 0) "song-first" else "song" }) { index, track ->
-                UnderHeading(if (index == 0) "More songs" else null) { Box(Modifier.padding(start = ScreenPadding - 14.dp, end = ScreenPadding)) {
+            itemsIndexed(newTracks, key = { _, t -> "c:${t.key}" }, contentType = { i, _ -> if (i == 0) "song-first" else "song" }) { index, track ->
+                UnderHeading(if (index == 0) "Songs not in your Library" else null) { Box(Modifier.padding(start = ScreenPadding - 14.dp, end = ScreenPadding)) {
                     TrackRow(
                         track,
-                        onClick = { actions.trackMenu(track) },
-                        onLongClick = { actions.trackMenu(track) },
+                        onClick = { if (track.isPlayable) actions.play(newTracks, index) else actions.trackMenu(track) },
+                        onLongClick = { actions.trackMenu(track, newTracks, index) },
                         showAlbum = true,
                         focusKey = "search:catsong:${track.key}",
-                        status = "Not in Library",
+                        status = if (track.isPlayable) null else "No preview",
                     )
                 } }
             }

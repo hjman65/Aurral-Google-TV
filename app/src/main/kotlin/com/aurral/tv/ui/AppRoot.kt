@@ -93,6 +93,7 @@ import com.aurral.tv.ui.screens.ActivityScreen
 import com.aurral.tv.ui.screens.AlbumScreen
 import com.aurral.tv.ui.screens.ArtistScreen
 import com.aurral.tv.ui.screens.BrowsePlaylistScreen
+import com.aurral.tv.ui.screens.ExploreScreen
 import com.aurral.tv.ui.screens.ConnectScreen
 import com.aurral.tv.ui.screens.GenreScreen
 import com.aurral.tv.ui.screens.HomeScreen
@@ -395,6 +396,7 @@ private fun Screen(route: Route) {
         is Route.Playlist -> PlaylistScreen(route)
         is Route.BrowsePlaylist -> BrowsePlaylistScreen(route)
         is Route.Genre -> GenreScreen(route)
+        is Route.Explore -> ExploreScreen(route)
         is Route.SettingsPage -> SettingsPageScreen(route)
     }
 }

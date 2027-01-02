@@ -69,6 +69,13 @@ class AurralTvApp : Application(), SingletonImageLoader.Factory {
     /** The order the queue had before it was shuffled, for the screen and for remote players alike. */
     val queueOrder = QueueOrder()
 
+    /** MBIDs of new songs radio offered that the server then couldn't find. */
+    val missingNewSongs = LinkedHashSet<String>()
+
+    /** How often radio has a song the Library doesn't have, as the user chose; never on a server that can't find them. */
+    val newSongEvery: Int
+        get() = if (store.session.value?.hasFeature("radioNewSongs") == true) store.settings.value.newSongEvery else com.aurral.tv.core.NewSongs.OFF
+
     /** What the player last handed to Android, such as `16-bit · 44.1 kHz`, for a song's About. */
     @Volatile var audioOutput: String? = null
 

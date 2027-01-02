@@ -201,7 +201,12 @@ data class QueueTrack(
 )
 
 @Serializable
-data class QueueTracksResponse(val tracks: List<QueueTrack> = emptyList(), val hasMore: Boolean = false)
+data class QueueTracksResponse(
+    val tracks: List<QueueTrack> = emptyList(),
+    val hasMore: Boolean = false,
+    /** Radio's songs from outside the Library, when asked for. */
+    val newSongs: List<QueueTrack> = emptyList(),
+)
 
 /** One of `GET /api/library/recent`: the artists with the newest files. */
 @Serializable
@@ -216,6 +221,7 @@ data class RecentArtist(
 data class ArtistLookup(
     val exists: Boolean = false,
     @Serializable(NullableFlexibleIdSerializer::class) val libraryArtistId: String? = null,
+    val appearsOnTracks: List<QueueTrack> = emptyList(),
 )
 
 /** One value of `POST /api/library/albums/lookup/batch`. Absent means not in the Library. */
@@ -243,6 +249,30 @@ data class TrackRequestResponse(
     val queued: Boolean = false,
 )
 
+/** A favorite the Library doesn't have. Only songs are read, so the rest of it is left out. */
+@Serializable
+data class SavedFavorite(
+    val kind: String = "",
+    val id: String = "",
+    val name: String = "",
+    val artistName: String = "",
+    val artistId: String? = null,
+    val albumName: String? = null,
+    val albumId: String? = null,
+    val durationMs: Long? = null,
+)
+
+/** `GET /api/discover/favorites`: what is starred without being in the Library, as `song:recording:<MBID>`. */
+@Serializable
+internal data class SavedKeys(val keys: List<String> = emptyList())
+
+/** `GET /api/library/favorites/page`: an entry is of the Library, or has the [SavedFavorite] itself. */
+@Serializable
+internal data class FavoritesPage(val entries: List<Entry> = emptyList(), val total: Int = 0, val trackTotal: Int = 0) {
+    @Serializable
+    data class Entry(val kind: String = "", val item: SavedFavorite? = null)
+}
+
 @Serializable
 data class FavoritesWire(
     val artistIds: List<String> = emptyList(),
@@ -259,9 +289,21 @@ data class ReleaseGroup(
     @SerialName("primary-type") val primaryType: String? = null,
     @SerialName("secondary-types") val secondaryTypes: List<String> = emptyList(),
     @SerialName("first-release-date") val firstReleaseDate: String? = null,
+    @SerialName("artist-credit") val credits: List<ReleaseCredit> = emptyList(),
 ) {
     val year: String? get() = firstReleaseDate?.take(4)?.takeIf { it.isNotBlank() }
 }
+
+/** Whose release it is. */
+@Serializable
+data class ReleaseCredit(val name: String = "", val artist: CreditedArtist? = null)
+
+@Serializable
+data class CreditedArtist(val id: String? = null)
+
+/** Body of `POST /api/artists/:mbid/appears-on`. */
+@Serializable
+data class AppearsOnResponse(val items: List<ReleaseGroup> = emptyList())
 
 @Serializable
 data class ArtistDetails(
@@ -375,6 +417,8 @@ data class BrowseCategory(
     val name: String = "",
     val group: String = "",
     val playlists: List<BrowsePlaylistSummary> = emptyList(),
+    /** How many there are in all, when [playlists] is only the first of them. */
+    val total: Int = 0,
 )
 
 @Serializable
@@ -383,11 +427,34 @@ data class BrowseShelf(
     val categories: List<BrowseCategory> = emptyList(),
 )
 
+/** A mood, genre or decade with a page of its own, which [id] opens. */
+@Serializable
+data class ExploreTopic(val id: String, val name: String = "", val image: String? = null)
+
+/**
+ * A page of Aurral's own catalogue: its first, or that of a topic. Each lists every mood
+ * and decade, and in [genres] those close to it. [scenes] and [labels] are only examples,
+ * for their pictures: each of the two has one page.
+ */
+@Serializable
+data class ExplorePage(
+    val name: String = "",
+    val sections: List<BrowseCategory> = emptyList(),
+    val genres: List<ExploreTopic> = emptyList(),
+    val moods: List<ExploreTopic> = emptyList(),
+    val scenes: List<ExploreTopic> = emptyList(),
+    val labels: List<ExploreTopic> = emptyList(),
+    val decades: List<ExploreTopic> = emptyList(),
+)
+
 @Serializable
 data class BrowseTrack(
     val artistName: String = "",
     val trackName: String = "",
     val albumName: String? = null,
+    val artistMbid: String? = null,
+    val albumMbid: String? = null,
+    val trackMbid: String? = null,
     val durationMs: Long? = null,
     @SerialName("preview_url") val previewUrl: String? = null,
     val artworkUrl: String? = null,
@@ -488,7 +555,19 @@ data class PlaylistJob(
     @Serializable(NullableFlexibleIdSerializer::class) val libraryArtistId: String? = null,
     val artworkUrl: String? = null,
     val favoriteId: String? = null,
+    /** When it was put in the playlist, in Unix milliseconds. Null when Aurral doesn't know, and in a flow. */
+    val addedAt: Long? = null,
 )
+
+/**
+ * By when each was added, those with no date last. Songs added together keep the
+ * playlist's order, which newest first turns around, as in Aurral's web app.
+ */
+fun List<PlaylistJob>.byAdded(newestFirst: Boolean): List<PlaylistJob> {
+    val (dated, undated) = partition { it.addedAt != null }
+    val oldestFirst = dated.sortedBy { it.addedAt }
+    return (if (newestFirst) oldestFirst.asReversed() else oldestFirst) + undated
+}
 
 // ---------------------------------------------------------------- search
 

@@ -2,6 +2,9 @@
 
 package com.aurral.tv.ui.screens
 
+import com.aurral.tv.ui.components.LocalFocusMemory
+import com.aurral.tv.ui.components.rememberFocusGiver
+import com.aurral.tv.data.Query
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
@@ -128,6 +131,11 @@ private data class ListFilter(val favorites: Boolean, val status: Status, val so
 
 private const val TAB_PLAYLISTS = "Playlists"
 
+private const val SAVED_SONGS = "Favorites you don't have"
+
+/** What the focus keys of those songs start with: a song leaves the list when it is unstarred. */
+internal const val SAVED_ROW = "saved:"
+
 /** How many songs are read at once, the most Aurral gives. */
 private const val SONGS_PAGE = 100
 
@@ -142,14 +150,18 @@ private class FilterState(val noun: String, val sortChoices: List<Sort>, private
         sortChoices.indexOfFirst { it.sort == saved.sort && it.direction == saved.direction }.coerceAtLeast(0),
     )
         private set
+    /** Favorite songs the Library doesn't have, which are a list of their own. */
+    var showsSaved by mutableStateOf(saved.saved)
+        private set
     val filter get() = ListFilter(favorites, statuses[status], sortChoices[sort])
 
-    fun update(favorites: Boolean = this.favorites, status: Int = this.status, sort: Int = this.sort) {
+    fun update(favorites: Boolean = this.favorites, status: Int = this.status, sort: Int = this.sort, showsSaved: Boolean = this.showsSaved) {
         this.favorites = favorites
         this.status = status
         this.sort = sort
+        this.showsSaved = showsSaved
         val chosen = sortChoices[sort]
-        store.saveLibraryFilter(noun, LibraryFilter(favorites, statuses[status].value, chosen.sort, chosen.direction))
+        store.saveLibraryFilter(noun, LibraryFilter(favorites, statuses[status].value, chosen.sort, chosen.direction, showsSaved))
     }
 }
 
@@ -233,46 +245,63 @@ private fun FilterBar(
     state: FilterState,
     first: FocusRequester,
     startsRow: Boolean = true,
+    /** Favorite songs the Library doesn't have are listed, which have no status or order to pick. */
+    saved: Boolean = false,
     before: @Composable () -> Unit = {},
 ) {
     val menuEntry = LocalMenuEntryFocus.current
     val menu = LocalMenu.current
     val all = "All ${state.noun}"
+    val showing = remember { FocusRequester() }
+    val byStatus = remember { FocusRequester() }
+    val order = remember { FocusRequester() }
+    val giveFocus = rememberFocusGiver()
+    val memory = LocalFocusMemory.current
+    androidx.compose.runtime.DisposableEffect(memory, showing) {
+        memory?.fallback = showing
+        onDispose { if (memory?.fallback === showing) memory.fallback = null }
+    }
+    val offersSaved = state.noun == "songs" && LocalSession.current.hasFeature("songFavorites")
     Row(
         Modifier.libraryChrome("filters:${state.noun}").fillMaxWidth().padding(horizontal = ScreenPadding),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
         before()
         ActionButton(
-            if (state.favorites) "Favorites" else all,
-            if (state.favorites) Icons.Favorite else Icons.Library,
-            modifier = if (startsRow) Modifier.focusRequester(first).focusProperties { if (menuEntry != null) left = menuEntry } else Modifier,
+            if (saved) SAVED_SONGS else if (state.favorites) "Favorites" else all,
+            if (saved || state.favorites) Icons.Favorite else Icons.Library,
+            modifier = Modifier
+                .focusRequester(showing)
+                .then(if (startsRow) Modifier.focusRequester(first).focusProperties { if (menuEntry != null) left = menuEntry } else Modifier),
             onClick = {
-                menu.show("Show", listOf(
-                    MenuItem(all, if (!state.favorites) Icons.Check else null) { state.update(favorites = false) },
-                    MenuItem("Favorites", if (state.favorites) Icons.Check else null) { state.update(favorites = true) },
+                menu.show("Show", listOfNotNull(
+                    MenuItem(all, if (!saved && !state.favorites) Icons.Check else null) { state.update(favorites = false, showsSaved = false); giveFocus(showing) },
+                    MenuItem("Favorites", if (!saved && state.favorites) Icons.Check else null) { state.update(favorites = true, showsSaved = false); giveFocus(showing) },
+                    MenuItem(SAVED_SONGS, if (saved) Icons.Check else null) { state.update(showsSaved = true); giveFocus(showing) }.takeIf { offersSaved },
                 ))
             },
             focusKey = "filter:${state.noun}:show",
             small = true,
         )
-        ActionButton(
+        if (!saved) ActionButton(
             statuses[state.status].label,
             Icons.Filter,
+            modifier = Modifier.focusRequester(byStatus),
             onClick = {
                 menu.show("Status", statuses.mapIndexed { index, status ->
-                    MenuItem(status.label, if (index == state.status) Icons.Check else null) { state.update(status = index) }
+                    MenuItem(status.label, if (index == state.status) Icons.Check else null) { state.update(status = index); giveFocus(byStatus) }
                 })
             },
             focusKey = "filter:${state.noun}:status",
             small = true,
         )
-        ActionButton(
+        if (!saved) ActionButton(
             state.sortChoices[state.sort].label,
             Icons.Sort,
+            modifier = Modifier.focusRequester(order),
             onClick = {
                 menu.show("Sort ${state.noun} by", state.sortChoices.mapIndexed { index, sort ->
-                    MenuItem(sort.label, if (index == state.sort) Icons.Check else null) { state.update(sort = index) }
+                    MenuItem(sort.label, if (index == state.sort) Icons.Check else null) { state.update(sort = index); giveFocus(order) }
                 })
             },
             focusKey = "filter:${state.noun}:sort",
@@ -494,12 +523,19 @@ private fun SongList(songs: FilterState, first: FocusRequester) {
     val filter = songs.filter
     val actions = rememberActions()
     val menuEntry = LocalMenuEntryFocus.current
+    // Both lists share the buttons, so focus stays on them as one takes the other's place.
+    val showsSaved = songs.showsSaved && LocalSession.current.hasFeature("songFavorites")
+    val saved = if (showsSaved) query("library/songs/fav/saved", staleMs = 15_000) { it.favoritesWithoutFile() } else null
+    val favorites = LocalApp.current.favorites
+    // One taken out of favorites goes at once.
+    val savedTracks = saved?.data.orEmpty().filter { it in favorites }
+    val listsSaved = LocalSession.current.hasFeature("songFavorites")
     val read: suspend (AurralApi, Int, Int) -> PageResult<Track> = { api, page, size ->
         val result = api.library(
             "tracks", page = page, pageSize = size, sort = filter.sort.sort, direction = filter.sort.direction,
             favorite = filter.favorites, status = filter.status.value,
-            // Every favorite shows, even one whose file is missing.
-            availableOnly = !filter.favorites,
+            // Every favorite shows, even one whose file is missing, unless those have their own list.
+            availableOnly = !filter.favorites || listsSaved,
         )
         PageResult(result.toTracks(), result.hasMore, result.total)
     }
@@ -523,20 +559,23 @@ private fun SongList(songs: FilterState, first: FocusRequester) {
             restore = { (place, offset) -> LazyListState((place - list.first + if (counted) 1 else 0).coerceAtLeast(0), offset) },
         ),
     ) { LazyListState() }
-    LoadAhead(list, LIST_KEEPS_PLACE) { state.layoutInfo.visibleItemsInfo.run { (firstOrNull()?.index ?: 0)..(lastOrNull()?.index ?: 0) } }
-    ReportScrolled(state) { list.atStart }
+    if (!showsSaved) {
+        LoadAhead(list, LIST_KEEPS_PLACE) { state.layoutInfo.visibleItemsInfo.run { (firstOrNull()?.index ?: 0)..(lastOrNull()?.index ?: 0) } }
+        ReportScrolled(state) { list.atStart }
+    }
     val chrome = LocalLibraryChrome.current
     Column {
         // One line for everything, to leave the room to the songs. With nothing to play the
         // buttons only dim, so the line keeps still while a new filter loads.
-        val empty = list.items.isEmpty()
-        FilterBar(songs, first = first, startsRow = empty) {
+        val empty = if (showsSaved) savedTracks.isEmpty() else list.items.isEmpty()
+        FilterBar(songs, first = first, startsRow = empty, saved = showsSaved) {
             ActionButton(
                 "Play",
                 Icons.Play,
                 {
                     // From the top of the list, also when a letter led further down.
-                    if (list.atStart) actions.play(list.items.toList(), source = filter.source)
+                    if (showsSaved) actions.play(savedTracks)
+                    else if (list.atStart) actions.play(list.items.toList(), source = filter.source)
                     else actions.playLoaded(source = filter.source) { api -> read(api, 1, SONGS_PAGE).items }
                 },
                 if (empty) Modifier else Modifier.focusRequester(first).focusProperties { if (menuEntry != null) left = menuEntry },
@@ -548,14 +587,15 @@ private fun SongList(songs: FilterState, first: FocusRequester) {
             ActionButton(
                 "Shuffle",
                 Icons.Shuffle,
-                { shuffleLibrary(actions, filter.source) },
+                { if (showsSaved) actions.play(savedTracks, shuffle = true) else shuffleLibrary(actions, filter.source) },
                 Modifier.padding(end = 12.dp),
                 enabled = !empty,
                 focusKey = "songs:shuffle",
                 small = true,
             )
         }
-        PagedState(list, if (filter.isDefault) "No songs yet" else "No songs match") {
+        if (saved != null) SavedSongs(saved, savedTracks)
+        else PagedState(list, if (filter.isDefault) "No songs yet" else "No songs match") {
             WithAlphabet(
                 list,
                 "songs",
@@ -598,6 +638,42 @@ private fun SongList(songs: FilterState, first: FocusRequester) {
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Favorite songs there is no file of: Aurral keeps a list of them, and they play as previews. */
+@Composable
+private fun SavedSongs(saved: Query<List<Track>>, tracks: List<Track>) {
+    val actions = rememberActions()
+    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    ReportScrolled(state)
+    val chrome = LocalLibraryChrome.current
+    when {
+        saved.data == null && saved.error != null -> ErrorView(saved.error!!, saved::refresh)
+        saved.data == null -> Loading()
+        tracks.isEmpty() -> EmptyView("None yet", "Hold OK on a song you don't have and choose Add to favorites. It's only saved to this list, not downloaded.")
+        else -> LazyColumn(
+            state = state,
+            contentPadding = PaddingValues(start = ScreenPadding - 14.dp, end = ScreenPadding, top = 6.dp, bottom = 48.dp),
+        ) {
+            itemsIndexed(tracks, key = { _, track -> track.key }) { index, track ->
+                TrackRow(
+                    track,
+                    onClick = { actions.play(tracks, index) },
+                    onLongClick = { actions.trackMenu(track, tracks, index) },
+                    modifier = Modifier.onFocusChanged { focus ->
+                        val info = state.layoutInfo
+                        val height = info.visibleItemsInfo.maxOfOrNull { it.size }
+                        if (focus.hasFocus && height != null) {
+                            chrome?.focusOnRow(index, info.beforeContentPadding, height + info.mainAxisItemSpacing, info.viewportSize.height)
+                        }
+                    },
+                    showAlbum = true,
+                    focusKey = SAVED_ROW + track.key,
+                    primary = index == 0,
+                )
             }
         }
     }

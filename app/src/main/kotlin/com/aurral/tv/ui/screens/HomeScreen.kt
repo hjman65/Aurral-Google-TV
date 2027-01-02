@@ -58,7 +58,7 @@ import com.aurral.tv.ui.rememberActions
 
 /**
  * Rows of what to play next: pick up where another device left off, radio,
- * what was played and added lately, Aurral's playlists for the listener, and
+ * what was played and added lately, flows, Aurral's playlists for the listener, and
  * its recommendations. Rows with nothing in them stay hidden.
  */
 @Composable
@@ -87,10 +87,12 @@ fun HomeScreen() {
     val added = query("albums/newest") { api -> api.library("albums", pageSize = 24, sort = "newest", direction = "asc").albums }
     val madeForYou = query("made-for-you", staleMs = 10 * 60_000) { it.madeForYou().all }
     // Daily mixes also come with the full Browse shelf; Made for you shows both.
-    val forYou = query("browse/shelf", staleMs = 10 * 60_000) { it.browseShelf() }
+    // Aurral's own playlists are picks to explore instead, and its mixes all come with Made for you.
+    val aurrals = session.hasFeature("nativePlaylists")
+    val forYou = query(if (aurrals) "browse/none" else "browse/shelf", staleMs = 10 * 60_000) { if (aurrals) null else it.browseShelf() }
     val discover = query("discover", staleMs = 10 * 60_000) { it.discover() }
     val playlists = query("playlists") { api -> if (session.user?.canOpenPlaylists == false) null else api.playlists() }
-    val browse = query("browse/featured", staleMs = 60 * 60_000) { it.browseShelf(featured = true) }
+    val browse = query(if (aurrals) "browse/picks" else "browse/featured", staleMs = 60 * 60_000) { if (aurrals) it.aurralPicks() else it.browseShelf(featured = true) }
     // The account's Discover layout, shared with the web app and Pocket, orders
     // and hides the rows that come from it.
     val layout = query("discover-layout", staleMs = 5 * 60_000) { it.discoverLayout() }
@@ -224,19 +226,28 @@ fun HomeScreen() {
         albumShelf("played", "Recently played", played.data)
 
         val yours = playlists.data
-        if (yours != null && (yours.flows.isNotEmpty() || yours.staticPlaylists.isNotEmpty())) {
-            item("yours") {
-                Shelf("Your playlists", Modifier.wholeSection()) {
-                    items(yours.flows, key = { "f:${it.id}" }) { flow ->
+        if (yours != null && yours.flows.isNotEmpty()) {
+            item("flows") {
+                Shelf("Flows", Modifier.wholeSection()) {
+                    items(yours.flows, key = { it.id }) { flow ->
                         MediaCard(
                             title = flow.name,
-                            subtitle = "Flow",
+                            subtitle = listOfNotNull(
+                                if (flow.enabled) null else "Paused",
+                                yours.flowStats[flow.id]?.done?.takeIf { it > 0 }?.let { songCount(it) },
+                            ).joinToString(" · ").ifEmpty { "Flow" },
                             artwork = "/api/playlists/artwork/${flow.id}" + (flow.artworkRevision?.let { "?v=$it" } ?: ""),
                             placeholder = Icons.Playlists,
                             onClick = { nav.push(Route.Playlist(flow.id, flow.name, isFlow = true)) },
-                            focusKey = "yours:f:${flow.id}",
+                            focusKey = "flow:${flow.id}",
                         )
                     }
+                }
+            }
+        }
+        if (yours != null && yours.staticPlaylists.isNotEmpty()) {
+            item("yours") {
+                Shelf("Your playlists", Modifier.wholeSection()) {
                     items(yours.staticPlaylists, key = { "p:${it.id}" }) { playlist ->
                         MediaCard(
                             title = playlist.name,
@@ -362,13 +373,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.playlistShelf(
 
 /** Radio from the Library songs played last, as Autoplay seeds it; before any play, a shuffle. */
 fun startYourRadio(actions: com.aurral.tv.ui.Actions) {
-    actions.playLoaded("Couldn't start Your Radio.") { api -> yourRadio(api) }
+    actions.playLoaded("Couldn't start Your Radio.") { api -> yourRadio(api, actions.newSongEvery) }
 }
 
-internal suspend fun yourRadio(api: com.aurral.tv.core.AurralApi): List<com.aurral.tv.core.Track> {
+internal suspend fun yourRadio(api: com.aurral.tv.core.AurralApi, newSongEvery: Int): List<com.aurral.tv.core.Track> {
     val recent = api.library("tracks", pageSize = 5, sort = "played", direction = "asc", availableOnly = true).tracks
     return if (recent.isEmpty()) api.randomLibraryTracks().map { it.toTrack() }
-    else api.radio(trackIds = recent.map { it.id }, limit = 50).map { it.toTrack() }
+    else api.radio(trackIds = recent.map { it.id }, limit = 50, newSongEvery = newSongEvery)
 }
 
 /** Shuffles the Library, or the part of it [source] picks. */

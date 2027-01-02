@@ -43,6 +43,8 @@ data class PlaybackSettings(
     val crossfadeSeconds: Int = 0,
     /** How many songs ahead to keep on the TV, for when the server or network drops; 0 for none. */
     val songsKeptAhead: Int = 3,
+    /** One song in how many is new in radio, on a server that can find them; or see NewSongs. */
+    val newSongEvery: Int = 5,
 )
 
 @Serializable
@@ -100,7 +102,13 @@ data class LibraryFilter(
     val status: String? = null,
     val sort: String = "name",
     val direction: String = "asc",
+    /** Favorite songs the Library doesn't have, in place of its own. */
+    val saved: Boolean = false,
 )
+
+/** A release the listener says isn't this artist's, as when the catalogue mixes up two of one name. It doesn't show on their page. */
+@Serializable
+data class HiddenRelease(val artistMbid: String, val artistName: String, val releaseId: String, val title: String)
 
 /** Everything one user, on one server, has set on this TV. */
 @Serializable
@@ -112,6 +120,7 @@ private data class UserSettings(
     val queueSource: LibrarySource? = null,
     /** The keys of that queue's songs, to know it by when another player hands it back. */
     val queueSongs: List<String> = emptyList(),
+    val hiddenReleases: List<HiddenRelease> = emptyList(),
 )
 
 /**
@@ -136,6 +145,21 @@ class AppStore(private val prefs: SharedPreferences) {
 
     private val _appearance = MutableStateFlow(current().appearance)
     val appearance: StateFlow<Appearance> = _appearance.asStateFlow()
+
+    private val _hiddenReleases = MutableStateFlow(current().hiddenReleases)
+    /** The latest hidden first. */
+    val hiddenReleases: StateFlow<List<HiddenRelease>> = _hiddenReleases.asStateFlow()
+
+    fun hideRelease(release: HiddenRelease) = saveHidden(listOf(release) + _hiddenReleases.value.filterNot { it.isSame(release) })
+
+    fun showRelease(release: HiddenRelease) = saveHidden(_hiddenReleases.value.filterNot { it.isSame(release) })
+
+    private fun HiddenRelease.isSame(other: HiddenRelease) = artistMbid == other.artistMbid && releaseId == other.releaseId
+
+    private fun saveHidden(next: List<HiddenRelease>) {
+        update { it.copy(hiddenReleases = next) }
+        _hiddenReleases.value = next
+    }
 
     fun updateSettings(change: (PlaybackSettings) -> PlaybackSettings) {
         val next = change(_settings.value)
@@ -256,6 +280,7 @@ class AppStore(private val prefs: SharedPreferences) {
             val theirs = users[userKey(session)] ?: UserSettings()
             _settings.value = theirs.playback
             _appearance.value = theirs.appearance
+            _hiddenReleases.value = theirs.hiddenReleases
         }
         _session.value = session
     }

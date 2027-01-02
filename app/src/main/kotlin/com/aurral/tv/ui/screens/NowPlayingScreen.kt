@@ -146,7 +146,7 @@ import androidx.compose.runtime.snapshotFlow
 private enum class Panel { None, Lyrics, Queue }
 
 /** Where in the queue the remote was, for coming back from the player: a song's row, or null for the buttons at the top. */
-private class QueuePlace {
+internal class QueuePlace {
     var row: FocusRequester? = null
 }
 
@@ -431,13 +431,13 @@ private fun Player(track: Track, panel: Panel, lyricsFocus: FocusRequester, queu
                 focusKey = "np:repeat",
                 tint = if (player.repeatMode != Player.REPEAT_MODE_OFF) AurralColors.Brand else null,
             )
-            val favoriteId = track.favoriteId
+            val favoriteId = actions.starIdOf(track)
             if (favoriteId != null) {
                 val starred = favoriteId in favorites
                 ActionButton(
                     null,
                     if (starred) Icons.Favorite else Icons.FavoriteBorder,
-                    { actions.toggleFavorite(favoriteId, track.title) },
+                    { actions.toggleFavorite(track) },
                     focusKey = "np:favorite",
                     tint = if (starred) AurralColors.Brand else null,
                 )
@@ -453,7 +453,7 @@ private fun Player(track: Track, panel: Panel, lyricsFocus: FocusRequester, queu
                     else -> actions.toast("Radio needs a song from your Library.")
                 }
             }, focusKey = "np:radio")
-            ActionButton(null, Icons.Album, { actions.trackMenu(track) }, focusKey = "np:more")
+            ActionButton(null, Icons.More, { actions.trackMenu(track) }, focusKey = "np:more")
         }
 
         ControlRow(
@@ -477,7 +477,7 @@ private fun TrackTitle(track: Track, compact: Boolean, modifier: Modifier = Modi
             when {
                 waiting -> "WAITING FOR YOUR SERVER"
                 player.isBuffering -> "LOADING"
-                track.isPreview -> "PREVIEW"
+                track.isPreview -> if (player.playsWholePreview) "FULL PREVIEW" else "PREVIEW"
                 player.isPlaying -> "NOW PLAYING"
                 else -> "PAUSED"
             },
@@ -1044,12 +1044,12 @@ private fun SideButtons(start: Dp, content: @Composable () -> Unit) {
 }
 
 /**
- * The queue. Holding OK on a song still to come offers to move it: Up and
- * Down then carry it along the queue, and OK or Back leaves it there.
+ * The queue. A song still to come has a button to move it, also in the menu
+ * that holding OK on it opens: Up and Down then carry it along the queue, and OK or Back leaves it there.
  * [entering] asks for focus on the playing song, wherever the list is.
  */
 @Composable
-private fun QueuePanel(
+internal fun QueuePanel(
     playFocus: FocusRequester,
     place: QueuePlace,
     entering: Boolean,
@@ -1107,6 +1107,7 @@ private fun QueuePanel(
         itemsIndexed(queue, key = { index, _ -> ids.getOrNull(index) ?: index }) { index, track ->
             val id = ids.getOrNull(index)
             val held = id != null && id == moving
+            val movable = index > player.index && queue.size - player.index > 2
             // As with the lyrics, the song the remote is on has the buttons from the top beside
             // it, so neither needs a trip up a long queue. X comes first: Right lands on it.
             var here by remember { mutableStateOf(false) }
@@ -1124,7 +1125,7 @@ private fun QueuePanel(
                                         player.move(index, player.index + 1)
                                         focusId = id
                                     })
-                                    if (queue.size - player.index > 2) add(MenuItem("Move", Icons.Sort) {
+                                    if (movable) add(MenuItem("Move", Icons.Sort) {
                                         pressed = false
                                         moving = id
                                     })
@@ -1165,6 +1166,15 @@ private fun QueuePanel(
                         ActionButton(null, Icons.Close, onClose, compact = true)
                         if (onClear != null) ActionButton(null, Icons.Delete, onClear, compact = true)
                     }
+                }
+                // Its width is kept, so a row doesn't change size as the remote comes to it.
+                if (!held && queue.size - player.index > 2) Box(Modifier.padding(start = 6.dp).width(36.dp)) {
+                    if (here && movable) ActionButton(null, Icons.Sort, {
+                        // This button goes away, so the song takes focus first.
+                        own.requestFocus()
+                        pressed = false
+                        moving = id
+                    }, compact = true)
                 }
             }
         }
