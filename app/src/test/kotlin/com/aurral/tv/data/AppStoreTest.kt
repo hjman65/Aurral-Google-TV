@@ -41,6 +41,24 @@ class AppStoreTest {
         assertTrue(store.libraryFilter("songs").favorites)
     }
 
+    @Test fun `hidden albums are kept for each user, and can come back`() {
+        val wrong = HiddenRelease("artist", "Aries", "1", "Not theirs")
+        AppStore(prefs).apply {
+            saveSession(ana)
+            hideRelease(wrong)
+            // The same album can still be on someone else's page.
+            hideRelease(wrong.copy(artistMbid = "other"))
+            showRelease(wrong.copy(artistMbid = "other"))
+        }
+        val store = AppStore(prefs)
+        assertEquals(listOf(wrong), store.hiddenReleases.value)
+        store.saveSession(ben)
+        assertTrue(store.hiddenReleases.value.isEmpty())
+        store.saveSession(ana)
+        store.showRelease(wrong)
+        assertTrue(AppStore(prefs).hiddenReleases.value.isEmpty())
+    }
+
     @Test fun `what the saved queue came from is kept for each user`() {
         AppStore(prefs).apply {
             saveSession(ana)

@@ -8,6 +8,7 @@ import com.aurral.tv.AurralTvApp
 import com.aurral.tv.core.AurralApi
 import com.aurral.tv.core.AurralJson
 import com.aurral.tv.core.Track
+import com.aurral.tv.core.wholePreviewPath
 import java.util.UUID
 
 /**
@@ -21,6 +22,8 @@ object MediaItems {
     private const val EXTRA_RADIO = "aurral.radio"
     private const val EXTRA_CONVERTED = "aurral.converted"
     private const val EXTRA_ENTRY = "aurral.entry"
+    private const val EXTRA_WHOLE = "aurral.whole"
+    private const val EXTRA_CLIP = "aurral.clip"
 
     /**
      * Set when Aurral failed to convert a stream, as a server without ffmpeg
@@ -39,6 +42,8 @@ object MediaItems {
         /** `mp3`, `aac` or `opus` when the server transcodes and the listener chose one. */
         val format: String? = null,
         val kbps: Int = 256,
+        /** Whether the server plays the whole of songs the Library doesn't have. */
+        val wholePreviews: Boolean = false,
     )
 
     fun options(app: AurralTvApp): StreamOptions {
@@ -50,6 +55,7 @@ object MediaItems {
             format = settings.streamFormat?.takeIf { transcodes && it in TRANSCODE_FORMATS && !conversionFailed },
             // Opus takes at most 256 kbps.
             kbps = if (settings.streamFormat == "opus") settings.streamKbps.coerceAtMost(256) else settings.streamKbps,
+            wholePreviews = session?.hasFeature("fullPreviews") == true,
         )
     }
 
@@ -97,10 +103,13 @@ object MediaItems {
         flacCopy: Boolean = false,
         fromRadio: Boolean = false,
         entryId: String = UUID.randomUUID().toString(),
+        /** Plays a preview's clip, as once the server has said it can't find the whole song. */
+        clipOnly: Boolean = false,
     ): MediaItem {
         val stream = track.streamPath
         val useFlac = usesFlacCopy(track, options, flacCopy)
         val transcode = transcodes(track, options, flacCopy)
+        val whole = if (options.wholePreviews && !clipOnly) track.wholePreviewPath() else null
         val url = when {
             api == null -> null
             stream != null -> api.resolve(stream) + when {
@@ -108,7 +117,7 @@ object MediaItems {
                 transcode -> "?format=${options.format}&maxBitRate=${options.kbps}"
                 else -> ""
             }
-            else -> api.resolve(track.previewUrl)
+            else -> api.resolve(whole ?: track.previewUrl)
         }
         val extras = Bundle().apply {
             putString(EXTRA_TRACK, AurralJson.encodeToString(Track.serializer(), track))
@@ -116,6 +125,8 @@ object MediaItems {
             putBoolean(EXTRA_RADIO, fromRadio)
             putBoolean(EXTRA_CONVERTED, transcode)
             putString(EXTRA_ENTRY, entryId)
+            putBoolean(EXTRA_WHOLE, whole != null)
+            putBoolean(EXTRA_CLIP, clipOnly)
         }
         val metadata = MediaMetadata.Builder()
             .setTitle(track.title)
@@ -155,6 +166,14 @@ object MediaItems {
 
     fun isConverted(item: MediaItem?): Boolean =
         item?.mediaMetadata?.extras?.getBoolean(EXTRA_CONVERTED) == true
+
+    /** Whether it is a preview that plays the whole song. */
+    fun isWholePreview(item: MediaItem?): Boolean =
+        item?.mediaMetadata?.extras?.getBoolean(EXTRA_WHOLE) == true
+
+    /** Whether it is a preview whose whole song couldn't be had. */
+    fun isClipOnly(item: MediaItem?): Boolean =
+        item?.mediaMetadata?.extras?.getBoolean(EXTRA_CLIP) == true
 
     fun isFromRadio(item: MediaItem?): Boolean =
         item?.mediaMetadata?.extras?.getBoolean(EXTRA_RADIO) == true

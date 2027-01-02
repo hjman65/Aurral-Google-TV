@@ -38,6 +38,9 @@ class PlayerController(private val context: Context) : Player.Listener {
         private set
     var current by mutableStateOf<Track?>(null)
         private set
+    /** Whether [current] is a preview that plays the whole song rather than a clip. */
+    var playsWholePreview by mutableStateOf(false)
+        private set
     var isPlaying by mutableStateOf(false)
         private set
     /** Whether play was last asked for rather than pause, from here or a phone. Loading between songs doesn't change it. */
@@ -81,11 +84,15 @@ class PlayerController(private val context: Context) : Player.Listener {
         future = pending
         pending.addListener({
             val built = runCatching { pending.get() }.getOrNull() ?: return@addListener
-            controller = built
-            built.addListener(this)
-            connected = true
-            sync(timeline = true)
+            follow(built)
         }, ContextCompat.getMainExecutor(context))
+    }
+
+    internal fun follow(built: MediaController) {
+        controller = built
+        built.addListener(this)
+        connected = true
+        sync(timeline = true)
     }
 
     fun release() {
@@ -104,6 +111,7 @@ class PlayerController(private val context: Context) : Player.Listener {
             queue = entries.map { it.second }
         }
         current = MediaItems.track(c.currentMediaItem)
+        playsWholePreview = MediaItems.isWholePreview(c.currentMediaItem)
         index = c.currentMediaItemIndex
         isPlaying = c.isPlaying
         playRequested = c.playWhenReady

@@ -8,6 +8,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -41,6 +43,9 @@ class FocusMemory(var key: String?) {
     internal var primary: FocusRequester? = null
     internal var last: FocusRequester? = null
 
+    /** What stays when a list's only item goes, such as the buttons above it. */
+    internal var fallback: FocusRequester? = null
+
     /** The item that has focus now, and the one it was given, for being primary or for being nearest, rather than chosen by the listener. */
     private var focused: String? = null
     private var given: String? = null
@@ -62,6 +67,9 @@ class FocusMemory(var key: String?) {
      * card, this [request] included; asked again from inside the row, it lands.
      */
     internal fun goTo(key: String, request: () -> Boolean): Boolean = request() && (focused == key || request())
+
+    /** Whether the item under [key] has focus now, as it does again once a menu over it has closed. */
+    internal fun isOn(key: String) = focused == key
 
     /** [claim] for the primary item. */
     internal fun claimPrimary(request: () -> Boolean): Boolean = claim(request).also { if (it) given = focused }
@@ -114,8 +122,10 @@ class FocusMemory(var key: String?) {
             runCatching { from.requestFocus() }
         }
         // The only one: the screen starts again on its first item.
+        val stays = fallback
         startOver()
-        primary?.let { first -> claimPrimary { first.requestFocus() } }
+        // At once, before Android gives it to the side menu.
+        if (stays != null) claim { stays.requestFocus() }
     }
 
     /** Has the primary item take focus again, as on a first visit. */
@@ -145,6 +155,24 @@ class FocusMemory(var key: String?) {
 }
 
 val LocalFocusMemory = staticCompositionLocalOf<FocusMemory?> { null }
+
+/**
+ * Gives focus back to the button a menu came from. A choice that changes the list under it
+ * takes focus off the button, and the next press would then open the side menu.
+ */
+@Composable
+fun rememberFocusGiver(): (FocusRequester) -> Unit {
+    var chosenFrom by remember { mutableStateOf<FocusRequester?>(null) }
+    LaunchedEffect(chosenFrom) {
+        val button = chosenFrom ?: return@LaunchedEffect
+        for (attempt in 1..20) {
+            withFrameNanos {}
+            if (runCatching { button.requestFocus() }.getOrDefault(false)) break
+        }
+        chosenFrom = null
+    }
+    return { chosenFrom = it }
+}
 
 /** Bumping [tick] hands focus back to the item the current screen last had focused. */
 class FocusReturn {

@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
@@ -35,6 +36,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.GraphicsMode
 import java.util.concurrent.CountDownLatch
 
 /** The whole app against a pretend server, worked with the remote's keys as on a TV. */
@@ -644,5 +646,363 @@ class ScreensTest {
         compose.waitUntil(10_000) { server.requests.any { it == "POST /auth/logout" to "token-ben" } }
         assertFalse(server.requests.any { it == "POST /auth/logout" to "token-ana" })
         assertEquals(ana.token, app.store.session.value?.token)
+    }
+
+    private fun openDiscover() {
+        open()
+        waitForFocus("Pick up where you left off")
+        press(Key.DirectionLeft)
+        for (row in 1..8) if (focused()?.contains("Discover") != true) press(Key.DirectionDown)
+        waitForFocus("Discover")
+        press(Key.DirectionCenter)
+    }
+
+    /** The server's features are only known once it has answered, so this also covers one that was just updated. */
+    @Test fun `Discover shows Aurral's own playlists, not Deezer's`() {
+        server.features = listOf("nativePlaylists")
+        openDiscover()
+        waitForText("Deep cuts")
+        waitForText("Aurral's playlist")
+        assertTrue(compose.onAllNodes(hasText("Deezer's playlist")).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test fun `Discover on an older server still shows its playlists`() {
+        openDiscover()
+        waitForText("Deezer's playlist")
+    }
+
+    private fun shown(label: String) = compose.onAllNodes(hasText(label)).fetchSemanticsNodes().size
+
+    private fun openFlow() {
+        server.flow = true
+        server.role = "admin"
+        ana = server.session("ana", 1)
+        open()
+        waitForFocus("Pick up where you left off")
+        waitForText("Album 1")
+        downTo("Weekly flow")
+        press(Key.DirectionCenter)
+        waitForText("Lost")
+        waitForFocus("Play")
+    }
+
+    @Test fun `a flow's previews are only called previews`() {
+        server.features = listOf("fullPreviews")
+        openFlow()
+        compose.waitUntil("both say so", 10_000) { shown("Preview") == 2 }
+    }
+
+    @Test fun `a flow starts radio`() {
+        server.features = listOf("playlistRadio", "radioNewSongs")
+        openFlow()
+        press(Key.DirectionRight, times = 2)
+        waitForFocus("Radio")
+        press(Key.DirectionCenter)
+        compose.waitUntil("radio was asked for", 10_000) { server.radioAsked != null }
+        assertEquals("""{"playlistId":"f","limit":100,"newSongs":true,"heard":[]}""", server.radioAsked)
+    }
+
+    @Test fun `a flow on an older server has no radio`() {
+        openFlow()
+        assertEquals(0, shown("Radio"))
+    }
+
+    @Test fun `a song without a file can be downloaded from its menu`() {
+        openFlow()
+        press(Key.DirectionDown)
+        waitForFocus("Found")
+        longPress()
+        waitForText("Download")
+    }
+
+    @Test fun `favorites the Library doesn't have are listed, and can be taken out`() {
+        server.features = listOf("songFavorites")
+        server.savedSong = true
+        app.store.saveAccounts(emptyList())
+        openLibrary("Songs", steps = 2)
+        waitForText("Song 1")
+        press(Key.DirectionDown)
+        for (step in 1..4) if (focused()?.contains("All songs") != true) press(Key.DirectionRight)
+        waitForFocus("All songs")
+        press(Key.DirectionCenter)
+        // The menu shows a moment before its first choice has focus.
+        waitForText("Favorites you don't have")
+        for (step in 1..4) if (focused() != "Favorites you don't have") press(Key.DirectionDown)
+        waitForFocus("Favorites you don't have")
+        press(Key.DirectionCenter)
+        waitForText("Not mine")
+        // Focus is back on the button the menu came from.
+        waitForFocus("Favorites you don't have")
+        for (step in 1..3) if (focused()?.contains("Not mine") != true) press(Key.DirectionDown)
+        waitForFocus("Not mine")
+        longPress()
+        waitForText("Remove from favorites")
+        for (step in 1..6) if (focused()?.contains("Remove from favorites") != true) press(Key.DirectionDown)
+        press(Key.DirectionCenter)
+        compose.waitUntil("the server was told", 10_000) { !server.savedSong }
+        waitForText("None yet")
+        // The row is gone, and the remote is on the button above it.
+        waitForFocus("Favorites you don't have")
+    }
+
+    @Test fun `picking a filter leaves the remote on its button`() {
+        openLibrary("Albums", steps = 0)
+        waitForText("Album 1")
+        press(Key.DirectionDown)
+        waitForFocus("All albums")
+        press(Key.DirectionCenter)
+        waitForText("Favorites")
+        for (step in 1..4) if (focused() != "Favorites") press(Key.DirectionDown)
+        press(Key.DirectionCenter)
+        waitForFocus("Favorites")
+        press(Key.DirectionRight)
+        waitForFocus("Any status")
+    }
+
+    /** From the focused song's menu. Starring one by its place in a flow would have Aurral download it. */
+    @Test fun `starring a flow's song only saves it`() {
+        server.features = listOf("songFavorites")
+        openFlow()
+        press(Key.DirectionDown)
+        waitForFocus("Found")
+        longPress()
+        waitForText("Add to favorites")
+        for (step in 1..8) if (focused() != "Add to favorites") press(Key.DirectionDown)
+        press(Key.DirectionCenter)
+        compose.waitUntil("it is saved", 10_000) { server.savedSong }
+        assertFalse(server.requests.any { it.first == "POST /library/favorites" })
+        // One Aurral has no recording for can't be saved, so it isn't offered.
+        waitForFocus("Found")
+        press(Key.DirectionDown)
+        waitForFocus("Lost")
+        longPress()
+        waitForText("Play next")
+        assertEquals(0, shown("Add to favorites"))
+    }
+
+    private fun openFirstAlbum() {
+        openLibrary("Albums", steps = 0)
+        waitForText("Album 1")
+        press(Key.DirectionDown, times = 2)
+        press(Key.DirectionCenter)
+        waitForText("Song 3")
+    }
+
+    @Test fun `an album's missing songs have previews, unless there is none`() {
+        server.withoutFile = setOf(2, 3)
+        openFirstAlbum()
+        waitForFocus("Play")
+        compose.waitUntil("one has a preview and one has none", 10_000) { shown("Preview") == 1 && shown("Missing") == 1 }
+        // It plays the songs there are.
+        assertEquals(0, shown("Play previews"))
+    }
+
+    @Test fun `an album with no files plays previews`() {
+        server.withoutFile = (1..40).toSet()
+        openFirstAlbum()
+        waitForFocus("Play previews")
+    }
+
+    private fun searchFor(text: String) {
+        open()
+        waitForFocus("Pick up where you left off")
+        press(Key.DirectionLeft)
+        waitForFocus("Home")
+        press(Key.DirectionUp)
+        waitForFocus("Search")
+        press(Key.DirectionCenter)
+        compose.waitUntil("the search field", 10_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodes(hasSetTextAction()).onLast().performTextReplacement(text)
+    }
+
+    @Test fun `a song only the wider search finds is listed first`() {
+        server.features = listOf("musicbrainzSearchFallback")
+        searchFor("echo kevin")
+        waitForText("Echo")
+        waitForText("Found")
+        assertEquals(0, shown("Other"))
+    }
+
+    /** A song that can play has no menu on OK, only when held. One with no preview still has. */
+    @Test fun `songs found outside the Library can play`() {
+        searchFor("artist")
+        waitForText("Songs not in your Library")
+        compose.waitUntil("one has a preview and one has none", 10_000) { shown("Preview") == 1 && shown("No preview") == 1 }
+        for (row in 1..3) if (focused()?.contains("Found") != true) press(Key.DirectionDown)
+        waitForFocus("Found")
+        press(Key.DirectionCenter)
+        assertEquals(0, shown("Play next"))
+        longPress()
+        waitForFocus("Play next")
+        press(Key.DirectionCenter)
+        waitForFocus("Found")
+        press(Key.DirectionDown)
+        waitForFocus("Song 3")
+        press(Key.DirectionCenter)
+        waitForText("About")
+        assertEquals(0, shown("Play next"))
+    }
+
+    private fun openFirstArtist() {
+        openLibrary("Artists", steps = 1)
+        waitForText("Artist 1")
+        for (row in 1..3) if (focused()?.startsWith("Artist ") != true) press(Key.DirectionDown)
+        for (column in 1..8) if (focused() != "Artist 1") press(Key.DirectionLeft)
+        waitForFocus("Artist 1")
+        press(Key.DirectionCenter)
+        waitForFocus("Play")
+    }
+
+    private fun downTo(text: String) {
+        compose.waitUntil("\"$text\" in focus", 10_000) {
+            (focused()?.contains(text) == true).also { if (!it) press(Key.DirectionDown) }
+        }
+    }
+
+    @Test fun `an artist's page lists what else they are on`() {
+        server.features = listOf("artistAppearsOnTracks")
+        openFirstArtist()
+        downTo("Guest song")
+        waitForText("Appears on in your Library")
+        // The newest first, each by whoever's album it is.
+        downTo("Newer")
+        waitForText("Host · 2020")
+    }
+
+    @Test fun `an older server lists only the catalogue's`() {
+        openFirstArtist()
+        downTo("Newer")
+        assertEquals(0, shown("Appears on in your Library"))
+    }
+
+    private fun choose(item: String) {
+        waitForText(item)
+        // The menu shows a moment before its first choice has focus.
+        compose.waitUntil("\"$item\" in focus", 10_000) {
+            (focused() == item).also { if (!it) press(Key.DirectionDown) }
+        }
+        press(Key.DirectionCenter)
+    }
+
+    @Test fun `an album that isn't the artist's can be hidden and brought back`() {
+        openFirstArtist()
+        downTo("Newer")
+        longPress()
+        choose("Artist 1 isn't on this")
+        waitForFocus("Older")
+        assertEquals(0, shown("Newer"))
+        longPress()
+        choose("Artist 1 isn't on this")
+        compose.waitUntil("the row is gone", 10_000) { shown("Older") == 0 }
+        // The last one on the row: focus is still on the page, not in the side menu.
+        waitForFocus("Play")
+        assertEquals(listOf("Older", "Newer"), app.store.hiddenReleases.value.map { it.title })
+
+        press(Key.DirectionLeft)
+        for (row in 1..8) if (focused()?.contains("Settings") != true) press(Key.DirectionDown)
+        press(Key.DirectionCenter)
+        waitForFocus("Account")
+        downTo("Hidden albums")
+        press(Key.DirectionCenter)
+        waitForFocus("Older")
+        press(Key.DirectionCenter)
+        waitForFocus("Newer")
+        press(Key.DirectionCenter)
+        // With none left, it is back on Settings.
+        waitForFocus("Hidden albums")
+        assertTrue(app.store.hiddenReleases.value.isEmpty())
+    }
+
+    private fun topsInOrder() = listOf("Newest", "Middle", "Oldest", "Undated").sortedBy { name ->
+        compose.onAllNodes(hasText(name)).fetchSemanticsNodes().firstOrNull()?.positionInRoot?.y ?: Float.MAX_VALUE
+    }
+
+    /** Every button of a playlist's page is on one line, with [order] on the sort button. */
+    private fun assertOneLine(order: String) {
+        val labels = listOf("Play", "Shuffle", "Radio", order).map { hasText(it) } + listOf("Rename", "Delete").map { hasContentDescription(it) }
+        val middles = labels.map { label -> compose.onAllNodes(label).fetchSemanticsNodes().first().boundsInRoot.center.y }
+        assertTrue("$order: $middles", middles.max() - middles.min() < 10)
+        assertEquals("only icons for these", 0, shown("Rename") + shown("Delete"))
+    }
+
+    /** Drawn with the real font, as the buttons are as wide as their words. */
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun `a playlist can go by when songs were added`() {
+        server.playlist = true
+        server.features = listOf("playlistRadio")
+        server.role = "admin"
+        ana = server.session("ana", 1)
+        openLibrary("Playlists", steps = 3)
+        waitForText("Road trip")
+        for (row in 1..3) if (focused()?.contains("Road trip") != true) press(if (focused()?.contains("New playlist") == true) Key.DirectionRight else Key.DirectionDown)
+        waitForFocus("Road trip")
+        press(Key.DirectionCenter)
+        waitForFocus("Play")
+        waitForText("2023")
+        assertEquals(listOf("Middle", "Undated", "Newest", "Oldest"), topsInOrder())
+        for (button in 1..4) if (focused() != "Sort") press(Key.DirectionRight)
+        waitForFocus("Sort")
+        assertOneLine("Sort")
+        press(Key.DirectionCenter)
+        choose("Oldest added first")
+        waitForFocus("Oldest first")
+        assertOneLine("Oldest first")
+        press(Key.DirectionCenter)
+        choose("Newest added first")
+        // The remote stays on the button.
+        waitForFocus("Newest first")
+        assertOneLine("Newest first")
+        assertEquals(listOf("Newest", "Middle", "Oldest", "Undated"), topsInOrder())
+        assertEquals("desc", app.store.libraryFilter("playlist/p").direction)
+    }
+
+    @Test fun `Discover goes from a mood to all of its playlists, and back`() {
+        server.features = listOf("nativePlaylists")
+        openDiscover()
+        waitForFocus("Moods")
+        // Labels and decades have nothing, so they aren't offered.
+        assertEquals(listOf(1, 1, 0, 0), listOf("Genres", "Scenes", "Labels", "Decades").map(::shown))
+        press(Key.DirectionCenter)
+        waitForFocus("Calm")
+        press(Key.DirectionCenter)
+        waitForFocus("First calm")
+        press(Key.DirectionRight)
+        waitForFocus("Show all")
+        press(Key.DirectionCenter)
+        waitForText("Second calm")
+        waitForFocus("First calm")
+        back()
+        waitForFocus("Show all")
+        back()
+        waitForFocus("Calm")
+        back()
+        waitForFocus("Moods")
+    }
+
+    @Test fun `flows are on Home, not on Discover`() {
+        server.flow = true
+        server.role = "admin"
+        ana = server.session("ana", 1)
+        open()
+        waitForFocus("Pick up where you left off")
+        waitForText("Album 1")
+        press(Key.DirectionDown)
+        waitForFocus("Album 1")
+        downTo("Weekly flow")
+        scenario!!.close()
+        server.features = listOf("nativePlaylists")
+        openDiscover()
+        waitForFocus("Moods")
+        assertEquals(0, shown("Weekly flow"))
+    }
+
+    @Test fun `a page Aurral has nothing for says so`() {
+        server.features = listOf("nativePlaylists")
+        openDiscover()
+        waitForFocus("Moods")
+        press(Key.DirectionRight, times = 2)
+        waitForFocus("Scenes")
+        press(Key.DirectionCenter)
+        waitForText("Nothing in Scenes right now")
     }
 }

@@ -1,5 +1,6 @@
 package com.aurral.tv.ui.screens
 
+import com.aurral.tv.core.NewSongs
 import androidx.tv.material3.Text
 import androidx.tv.material3.MaterialTheme
 import com.aurral.tv.ui.AurralColors
@@ -58,6 +59,7 @@ fun SettingsPageScreen(route: Route.SettingsPage) {
         PAGE_HOME -> HomeRowsPage()
         PAGE_SERVER -> ServerPage()
         PAGE_PROBLEMS -> ProblemsPage()
+        PAGE_HIDDEN -> HiddenPage()
         PAGE_LICENCES -> LicencesPage()
         else -> EmptyView("This setting isn't in this version of the app")
     }
@@ -303,6 +305,24 @@ private fun PlaybackPage() {
                 primary = true,
             ) { on -> app.store.updateSettings { it.copy(autoplay = on) } }
         }
+        if (session.hasFeature("radioNewSongs")) {
+            item("new-songs") {
+                SettingChoice(
+                    "New songs in radio",
+                    "How often radio plays a song you don't have. They stream from YouTube through your server, and nothing is added to your Library.",
+                    listOf(
+                        NewSongs.OFF to "Off",
+                        2 to "Every other song",
+                        3 to "Every 3 songs",
+                        5 to "Every 5 songs",
+                        10 to "Every 10 songs",
+                        NewSongs.RANDOM to "Random",
+                    ),
+                    settings.newSongEvery,
+                    "playback:new-songs",
+                ) { every -> app.store.updateSettings { it.copy(newSongEvery = every) } }
+            }
+        }
 
         item("crossfade") {
             SettingChoice(
@@ -435,6 +455,27 @@ private fun HomeRowsPage() {
             }
         }
         item("note") { SettingsNote("Start listening, Recently played and Your playlists always show.") }
+    }
+}
+
+// ------------------------------------------------------------------ hidden albums
+
+@Composable
+private fun HiddenPage() {
+    val hidden by LocalApp.current.store.hiddenReleases.collectAsState()
+    val actions = rememberActions()
+    SettingsList {
+        item("title") { PageTitle("Hidden albums", "Choose one to put it back on the artist's page.") }
+        itemsIndexed(hidden, key = { _, it -> "${it.artistMbid}|${it.releaseId}" }) { index, release ->
+            SettingRow(
+                release.title,
+                "hidden:${release.artistMbid}|${release.releaseId}",
+                onClick = { actions.showRelease(release) },
+                value = "Show again",
+                body = "Hidden from ${release.artistName}'s page",
+                primary = index == 0,
+            )
+        }
     }
 }
 

@@ -58,6 +58,7 @@ class PlaybackService : MediaSessionService() {
     private val fallback = FormatFallback()
     /** What each player hands to Android. The next song's starts before that song is the current one. */
     private val outputs = HashMap<ExoPlayer, String>()
+    private lateinit var wholePreviews: WholePreviews
 
     override fun onCreate() {
         super.onCreate()
@@ -102,13 +103,14 @@ class PlaybackService : MediaSessionService() {
             switchTo = ::switchTo,
         ).also { it.start() }
         songs.start { player }
+        wholePreviews = WholePreviews(app) { player }.also { it.start() }
         remote = RemotePlayback(app, player).also { it.start() }
     }
 
     /** The first player, or one for the next song in a crossfade, which gets audio focus once it takes over. */
     private fun newPlayer(ownsFocus: Boolean): ExoPlayer {
         val made = ExoPlayer.Builder(this, ExactRenderersFactory(this))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(songs.source))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(songs.source).setLoadErrorHandlingPolicy(WholePreviews.RetryPolicy()))
             .setAudioAttributes(MUSIC, ownsFocus)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -157,6 +159,7 @@ class PlaybackService : MediaSessionService() {
         remote?.stop()
         waitForServer.stop()
         failedSongs.stop()
+        wholePreviews.stop()
         session?.run {
             player.release()
             release()
@@ -201,7 +204,7 @@ class PlaybackService : MediaSessionService() {
             val options = MediaItems.options(app)
             val rebuilt = mediaItems.mapNotNull { item ->
                 val track = MediaItems.track(item) ?: return@mapNotNull null
-                MediaItems.build(track, api, options, MediaItems.isFlacCopy(item), MediaItems.isFromRadio(item), MediaItems.entryId(item))
+                MediaItems.build(track, api, options, MediaItems.isFlacCopy(item), MediaItems.isFromRadio(item), MediaItems.entryId(item), MediaItems.isClipOnly(item))
             }
             return Futures.immediateFuture(rebuilt.toMutableList())
         }
@@ -217,7 +220,7 @@ class PlaybackService : MediaSessionService() {
                 val result = when {
                     !request.isAnything -> api.findToPlay(request)
                     request.shuffle -> LibrarySource().let { all -> VoiceResult("", api.randomLibraryTracks(all).map { it.toTrack() }, all) }
-                    else -> VoiceResult("", yourRadio(api))
+                    else -> VoiceResult("", yourRadio(api, app.newSongEvery))
                 }
                 val playable = result?.tracks.orEmpty().filter { it.isPlayable }
                 if (playable.isEmpty()) {
@@ -264,9 +267,11 @@ class PlaybackService : MediaSessionService() {
             )
             // First: a lost connection says nothing about the song or its conversion.
             if (waitForServer.handles(error)) return
+            if (wholePreviews.playClip()) return
             if (playOriginal()) return
             if (decoding && useFlacCopy()) return
             val song = MediaItems.track(player.currentMediaItem)
+            if (problem == SongProblem.NO_PREVIEW) wholePreviews.currentMissed()
             val skipped = failedSongs.skip(problem)
             if (skipped && song != null) aurralApp.toaster.show("Skipped “${song.title}”. ${problem.song}")
             aurralApp.noteProblem(if (skipped) "${problem.song} Skipped it." else "${problem.song} The music stopped here.", song)

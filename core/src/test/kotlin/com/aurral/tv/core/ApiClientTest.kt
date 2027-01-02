@@ -57,6 +57,136 @@ class ApiClientTest {
         assertNull(other.takeRequest().headers["Authorization"])
     }
 
+    @Test fun `radio spreads new songs through the Library's, and only when asked`() = runTest {
+        val api = AurralApi(http, base())
+        val mbid = "0f0c3b4e-1111-4222-8333-123456789abc"
+        val owned = (1..5).joinToString { """{"id":"$it","title":"L$it","libraryTrackId":"$it","streamPath":"/library/stream/1/$it"}""" }
+        server.enqueue(MockResponse(body = """{"tracks":[$owned],"newSongs":[{"id":"$mbid","title":"New","artist":"A","trackMbid":"$mbid","streamPath":"/previews?artistName=A&trackName=New"},{"id":"x","title":"Odd","streamPath":"/elsewhere"}]}"""))
+        val station = api.radio(trackIds = listOf("9"), newSongEvery = 5, limit = 10, heard = listOf("dz:1", mbid))
+        assertEquals(listOf("L1", "L2", "L3", "L4", "New", "L5"), station.map { it.title })
+        val new = station[4]
+        assertTrue(new.isWholeOnly && new.isPreview && new.isPlayable && !new.reportPlays)
+        assertEquals("/api/previews?artistName=A&trackName=New", new.previewUrl)
+        val asked = server.takeRequest().body!!.utf8()
+        assertTrue(asked, asked.contains(""""limit":25,"newSongs":true,"heard":["$mbid"]"""))
+
+        server.enqueue(MockResponse(body = """{"tracks":[$owned]}"""))
+        assertEquals(5, api.radio(trackIds = listOf("9"), heard = listOf(mbid)).size)
+        // An older server refuses what it doesn't know.
+        assertFalse(server.takeRequest().body!!.utf8().contains("newSongs"))
+    }
+
+    @Test fun `new songs come as often as chosen`() {
+        val library = (1..80).toList()
+        val new = List(20) { 0 }
+        for (every in listOf(2, 3, 5, 10)) {
+            val station = mixNewSongs(library, new, every, 40)
+            assertEquals(40, station.size)
+            station.forEachIndexed { at, song -> assertEquals("$every: $at", (at + 1) % every == 0, song == 0) }
+        }
+        // With no more new songs, or a small Library, it is shorter of new ones and never only them.
+        assertEquals(listOf(1, 0, 2, 3, 4), mixNewSongs(listOf(1, 2, 3, 4), listOf(0), 2, 50))
+        assertEquals(listOf(1, 2, 0, 3), mixNewSongs(listOf(1, 2, 3), new, 3, 50))
+        assertEquals(listOf(1, 2), mixNewSongs(listOf(1, 2), emptyList(), 5, 50))
+    }
+
+    @Test fun `new songs at random are never side by side nor far apart`() {
+        for (seed in 1..50) {
+            val station = mixNewSongs((1..80).toList(), List(20) { 0 }, NewSongs.RANDOM, 50, kotlin.random.Random(seed))
+            assertEquals(50, station.size)
+            val gaps = station.joinToString("") { if (it == 0) "n" else "l" }.split("n").dropLast(1).map { it.length }
+            assertTrue("$gaps", gaps.size >= 6 && gaps.all { it in 1..7 })
+        }
+    }
+
+    @Test fun `a song the Library doesn't have is starred by its recording`() = runTest {
+        val api = AurralApi(http, base())
+        val mbid = "0F0C3B4E-1111-4222-8333-123456789ABC"
+        val song = Track(key = "clip:1", title = "New", artist = "A", album = " ", previewUrl = "/api/x", artistMbid = "dz:1", trackMbid = mbid, durationMs = 5)
+        assertEquals("song:recording:${mbid.lowercase()}", song.savedSongId)
+        assertNull(song.copy(trackMbid = "dz:5").savedSongId)
+        assertNull(song.copy(libraryTrackId = "4").savedSongId)
+        assertNull(song.copy(favoriteId = "song:x").savedSongId)
+        // Starred by its place in a flow, Aurral would download it.
+        for (id in listOf("flow-song:f:1", "shared-song:p:1")) {
+            val listed = song.copy(favoriteId = id)
+            assertTrue(listed.starringDownloads)
+            assertEquals(song.savedSongId, listed.savedSongId)
+            assertFalse(listed.copy(streamPath = "/playlists/stream/1").starringDownloads)
+        }
+        server.enqueue(MockResponse(body = """{"success":true}"""))
+        api.setSavedFavorite(song, true)
+        val sent = server.takeRequest()
+        assertEquals("PUT /api/discover/favorites", "${sent.method} ${sent.url.encodedPath}")
+        assertEquals("""{"item":{"kind":"song","id":"$mbid","name":"New","artistName":"A","durationMs":5},"starred":true}""", sent.body!!.utf8())
+    }
+
+    /** As Aurral does: a check while two others are going is refused as if there were no such song. */
+    @Test fun `whole songs are looked for without the server refusing any`() = runTest {
+        val going = java.util.concurrent.atomic.AtomicInteger()
+        server.dispatcher = object : mockwebserver3.Dispatcher() {
+            override fun dispatch(request: mockwebserver3.RecordedRequest): MockResponse {
+                if (!request.url.encodedPath.endsWith("/previews")) return MockResponse(code = 404)
+                val busy = going.incrementAndGet() > 2
+                if (!busy) Thread.sleep(30)
+                going.decrementAndGet()
+                return MockResponse(code = if (busy || request.url.queryParameter("trackName") == "T5") 404 else 204)
+            }
+        }
+        val songs = (1..12).map { Track(key = "$it", title = "T$it", artist = "A").withPreview() }
+        val checked = AurralApi(http, base()).withoutMissingPreviews(songs, wholeSongs = true)
+        assertEquals(listOf("T5"), checked.filter { !it.isPlayable }.map { it.title })
+    }
+
+    @Test fun `playlist songs sort by when they were added`() {
+        val songs = listOf("b" to 2L, "none" to null, "c" to 3L, "a" to 1L, "c2" to 3L).map { (id, at) -> PlaylistJob(id, addedAt = at) }
+        assertEquals(listOf("a", "b", "c", "c2", "none"), songs.byAdded(newestFirst = false).map { it.id })
+        assertEquals(listOf("c2", "c", "b", "a", "none"), songs.byAdded(newestFirst = true).map { it.id })
+    }
+
+    @Test fun `songs are found whatever the order of the words`() {
+        fun song(title: String, artist: String, inLibrary: Boolean = false) = CatalogTrack("$title by $artist", title, artist, inLibrary = inLibrary)
+        val found = (1..10).map { song("Echo $it", "Someone") } + song("Écho", "Kevin Abstract")
+        for (query in listOf("echo kevin abstract", "kevin abstract echo", "Kevin abs echo")) {
+            // Far down the catalogue's list, it still comes first.
+            assertEquals(query, "Kevin Abstract", songsFor(query, found).first().artistName)
+        }
+        val wider = listOf(song("Big Wheels", "Kevin Abstract"), song("Echo (live)", "Kevin Abstract"), song("Echo", "Kevin Abstract"), song("Echo", "Kevin Abstract", inLibrary = true))
+        val shown = songsFor("echo kevin abstract", found.take(10), wider)
+        assertEquals(listOf("Echo", "Echo (live)"), shown.take(2).map { it.title })
+        // Everything that was on screen still is.
+        assertEquals(found.take(8), shown.drop(2))
+    }
+
+    @Test fun `a favorite without a file is listed once, with a preview`() = runTest {
+        val mbid = "0f0c3b4e-1111-4222-8333-123456789abc"
+        fun song(id: Int, identity: String, file: Boolean) = """{"id":$id,"title":"T$id","artistName":"A","identityKey":"$identity","albums":[{"albumId":"1"}],"files":[{"id":"$id","available":$file}]}"""
+        val catalog = """{"entries":[{"kind":"catalog","item":{"kind":"song","id":"$mbid","name":"T1","artistName":"A"}}],"total":2,"trackTotal":1}"""
+        server.dispatcher = object : mockwebserver3.Dispatcher() {
+            override fun dispatch(request: mockwebserver3.RecordedRequest) = MockResponse(
+                body = when {
+                    request.url.encodedPath.endsWith("/favorites/page") -> catalog
+                    request.url.queryParameter("availableOnly") == "false" -> """{"total":3,"tracks":[${song(3, "c", true)},${song(1, "recording:$mbid", false)},${song(2, "b", false)}]}"""
+                    else -> """{"total":1,"tracks":[${song(3, "c", true)}]}"""
+                },
+            )
+        }
+        val found = AurralApi(http, base()).favoritesWithoutFile()
+        assertEquals(listOf("T1", "T2"), found.map { it.title })
+        assertTrue(found.all { it.isPreview && it.isPlayable })
+    }
+
+    @Test fun `saved favorites are read until all are found`() = runTest {
+        val api = AurralApi(http, base())
+        server.enqueue(MockResponse(body = """{"entries":[{"kind":"tracks","id":1},{"kind":"catalog","item":{"kind":"song","id":"a","name":"S","artistName":"A&B","albumId":"g","albumName":"L"}}],"pages":[],"total":5,"trackTotal":3}"""))
+        server.enqueue(MockResponse(body = """{"entries":[{"kind":"catalog","item":{"kind":"song","id":"b","name":"T","artistName":"C"}}],"total":5,"trackTotal":3}"""))
+        val found = api.savedFavorites()
+        assertEquals(listOf("S", "T"), found.map { it.title })
+        assertEquals("/api/deezer/preview?artist=A%26B&track=S&album=L", found[0].previewUrl)
+        assertTrue(found.all { it.isPlayable && it.isPreview })
+        assertEquals(2, server.requestCount)
+    }
+
     @Test fun `a session is named by its user, or its address without sign-in`() {
         assertEquals("sam", Session("http://192.168.1.20:3001", "t", User(username = "sam")).displayName)
         assertEquals("192.168.1.20:3002", Session("http://192.168.1.20:3002").displayName)
@@ -80,6 +210,20 @@ class ApiClientTest {
         server.enqueue(MockResponse(code = 401, body = """{"error":"Unauthorized"}"""))
         runCatching { api.library("albums") }
         assertTrue(expired)
+    }
+
+    @Test fun `Aurral's own playlists come from its Explore page, which may have none`() = runTest {
+        val api = AurralApi(http, base())
+        server.enqueue(MockResponse(body = """{"name":"Explore","forYou":[],"sections":[{"id":"cuts","name":"Deep cuts","total":9,"playlists":[{"provider":"discovery","id":"a","name":"A"},{"provider":"discovery","id":"a","name":"A"}]}]}"""))
+        val row = api.explorePage().sections.single()
+        assertEquals("Deep cuts", row.name)
+        assertEquals(listOf("a"), row.playlists.map { it.id })
+        server.enqueue(MockResponse(body = "null"))
+        assertTrue(api.explorePage().sections.isEmpty())
+        server.enqueue(MockResponse(body = "{}"))
+        api.aurralPicks()
+        repeat(2) { assertEquals("/api/discover/playlists/explore", server.takeRequest().url.encodedPath) }
+        assertEquals("aurral", server.takeRequest().url.queryParameter("catalog"))
     }
 
     @Test fun `a proxy page is reported, not parsed`() = runTest {

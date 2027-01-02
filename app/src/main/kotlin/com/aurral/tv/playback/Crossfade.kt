@@ -123,7 +123,9 @@ class Crossfade(
         if (durationMs == C.TIME_UNSET || !player.hasNextMediaItem() || player.repeatMode == Player.REPEAT_MODE_ONE) return null
         val song = MediaItems.track(player.currentMediaItem) ?: return null
         val next = MediaItems.track(player.getMediaItemAt(player.nextMediaItemIndex)) ?: return null
-        if (song.isPreview || next.isPreview) return null
+        // A clip stops partway through its song, with no end to fade.
+        if (song.isPreview && !MediaItems.isWholePreview(player.currentMediaItem)) return null
+        if (next.isPreview && !MediaItems.isWholePreview(player.getMediaItemAt(player.nextMediaItemIndex))) return null
         // An album played in order keeps the joins its makers gave it.
         if (!app.queueOrder.shuffled && song.flowsInto(next)) return null
         return fadeLengthMs(seconds, durationMs, next.durationMs)

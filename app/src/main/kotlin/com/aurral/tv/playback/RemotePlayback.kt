@@ -455,8 +455,8 @@ class RemotePlayback(private val app: AurralTvApp, private var player: ExoPlayer
         if (first != null) begin(items(listOf(first)), 0, shuffle = false) else plays += 1
         val play = plays
         val more = try {
-            api.radio(trackIds, albumIds, artists, exclude = listOfNotNull(first?.libraryTrackId), limit = 50)
-                .map { it.toTrack() }.filter { it.isPlayable && it.key != first?.key }
+            api.radio(trackIds, albumIds, artists, exclude = listOfNotNull(first?.libraryTrackId), limit = 50, newSongEvery = app.newSongEvery)
+                .filter { it.isPlayable && it.key != first?.key }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

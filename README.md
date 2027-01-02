@@ -46,12 +46,12 @@ Aurral TV plays your Aurral Library, flows and playlists on the TV, all from the
 
 ## Features
 
-- **Home**: continue the queue from any device, Your Radio, Shuffle Library, recent albums, Made for you, flows, playlists and recommendations.
-- **Library**: albums, artists, songs, playlists and genres, with filters (favorites, status), sorting and an A to Z strip for long lists.
-- **Albums and artists**: play, shuffle, radio and favorite; file types and bitrates; download missing songs. For music you don't have yet: discographies, previews, similar artists and requests.
+- **Home**: continue the queue from any device, Your Radio (with new songs you don't have mixed in, if you like), Shuffle Library, recent albums, Made for you, flows, playlists and recommendations.
+- **Library**: albums, artists, songs, playlists and genres, with filters (favorites, also of songs you don't have, and status), sorting and an A to Z strip for long lists.
+- **Albums and artists**: play, shuffle, radio and favorite; file types and bitrates; download missing songs. For music you don't have yet: discographies, previews (whole songs when Aurral has yt-dlp), what else an artist appears on, similar artists and requests. Hide an album the catalogue puts under the wrong artist.
 - **Voice search**: choose the microphone in Search and say a song, album or artist, or "play Kid A by Radiohead" to start it straight away. The first time, the TV asks to let Aurral TV use the microphone.
-- **Playlists**: make, rename, reorder and delete them on the TV, and add songs or whole albums from the hold-OK menu.
-- **Search** as you type, your Library first. **Discover** flows and playlists to play or save.
+- **Playlists**: make, rename, reorder and delete them on the TV, sort by when songs were added, start radio from one, and add songs or whole albums from the hold-OK menu.
+- **Search** as you type, your Library first. Songs you don't have play as previews. **Discover** playlists to play or save, by mood, genre, scene, label or decade.
 - **Now Playing**: queue you can reorder, synced lyrics, an idle screen, and the song's real format (such as FLAC 24/96). If the server drops out, the music waits and picks up where it left off.
 - **Activity**: follow downloads, and cancel one song, a whole album or everything queued; retry songs that failed.
 - **Original sound**: songs play at their own bit depth and sample rate, with no conversion by the app. Formats Android can't play (ALAC, APE, WavPack, DSD…) stream as FLAC.
@@ -115,6 +115,7 @@ On TVs with **Wireless debugging** instead, choose **Pair device with pairing co
 | **Back** | Go back, or to Home from a top-level page |
 | **Left** at a page's edge | Open the menu |
 | **Left / Right** on the progress bar | Find a place in the song; **OK** jumps there |
+| **Right** on a song in the queue | Close or clear the queue, or move the song: **Up / Down** carry it, **OK** drops it |
 | **OK** on a lyric line | Jump to it; **Back** follows the song again |
 
 ## Known limitations

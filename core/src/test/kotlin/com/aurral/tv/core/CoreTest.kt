@@ -178,6 +178,23 @@ class TrackMappingTest {
         assertFalse(PlaylistJob(id = "y", status = "failed").toTrack().isPlayable)
     }
 
+    @Test fun `a song with only a preview has an address for the whole song`() {
+        val clip = Track(key = "clip:1", title = "Rock & Roll", artist = "A+B", album = "C", previewUrl = "/api/deezer/preview?artist=A", durationMs = 1000)
+        assertEquals("/api/previews?artistName=A%2BB&trackName=Rock+%26+Roll&albumName=C&durationMs=1000", clip.wholePreviewPath())
+        val mbid = "0f0c3b4e-1111-4222-8333-123456789abc"
+        assertTrue(clip.copy(trackMbid = mbid).wholePreviewPath()!!.contains("&trackMbid=$mbid"))
+        // The server refuses an id of another kind, and a length of nothing.
+        assertEquals("/api/previews?artistName=A%2BB&trackName=Rock+%26+Roll", clip.copy(album = " ", trackMbid = "dz:5", durationMs = 0).wholePreviewPath())
+        assertNull(clip.copy(streamPath = "/library/stream/1/2").wholePreviewPath())
+        assertNull(clip.copy(previewUrl = "https://elsewhere.example/a.mp3").wholePreviewPath())
+        assertNull(clip.copy(previewUrl = null).wholePreviewPath())
+        assertNull(clip.copy(title = " ").wholePreviewPath())
+        // From a phone's radio, which already asks for the whole song.
+        val whole = clip.copy(previewUrl = "/api/previews?artistName=X&trackName=Y")
+        assertTrue(whole.isWholeOnly)
+        assertEquals(whole.previewUrl, whole.wholePreviewPath())
+    }
+
     @Test fun `api resolves every kind of path`() {
         val api = AurralApi(okhttp3.OkHttpClient(), "http://nas:3001/aurral")
         assertEquals("http://nas:3001/aurral/api/library/stream/1/2", api.resolve("/library/stream/1/2"))

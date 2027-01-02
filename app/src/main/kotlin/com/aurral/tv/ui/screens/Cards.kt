@@ -120,10 +120,11 @@ fun CatalogArtistCard(mbid: String, name: String, image: String?, subtitle: Stri
 }
 
 @Composable
-fun BrowsePlaylistCard(playlist: BrowsePlaylistSummary, focusKey: String, modifier: Modifier = Modifier, primary: Boolean = false) {
+fun BrowsePlaylistCard(playlist: BrowsePlaylistSummary, focusKey: String, modifier: Modifier = Modifier, primary: Boolean = false, width: Dp = 180.dp) {
     val nav = LocalNavigator.current
     MediaCard(
         title = playlist.name,
+        width = width,
         subtitle = playlist.curator ?: "${playlist.trackCount} songs",
         artwork = playlist.artworkUrl,
         placeholder = Icons.Playlists,

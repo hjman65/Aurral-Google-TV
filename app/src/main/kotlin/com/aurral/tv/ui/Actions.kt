@@ -17,7 +17,11 @@ import com.aurral.tv.core.Track
 import com.aurral.tv.core.VoiceRequest
 import com.aurral.tv.core.findToPlay
 import com.aurral.tv.core.formatDuration
+import com.aurral.tv.core.savedSongId
+import com.aurral.tv.core.starringDownloads
+import com.aurral.tv.ui.screens.SAVED_ROW
 import com.aurral.tv.core.toTrack
+import com.aurral.tv.data.HiddenRelease
 import com.aurral.tv.data.friendly
 import com.aurral.tv.playback.MediaItems
 import com.aurral.tv.playback.PlayerController
@@ -29,6 +33,7 @@ import com.aurral.tv.ui.nav.Navigator
 import com.aurral.tv.ui.nav.Route
 import com.aurral.tv.ui.screens.shuffleLibrary
 import com.aurral.tv.ui.screens.startYourRadio
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -46,6 +51,8 @@ class Actions(
     private val memory: FocusMemory? = null,
     private val moveFocus: (FocusDirection) -> Boolean = { false },
 ) {
+    val newSongEvery get() = app.newSongEvery
+
     fun toast(text: String) = app.toaster.show(text)
 
     /** Runs [block] in the app's scope, so leaving the screen doesn't cancel it, and toasts a failure. */
@@ -71,9 +78,18 @@ class Actions(
             if (tracks.none { it.isPlayable }) toast("Nothing here can play yet.") else player.play(tracks, shuffle = shuffle, source = source)
         }
 
-    fun radio(label: String, trackIds: List<String> = emptyList(), albumIds: List<String> = emptyList(), artists: List<RadioArtist> = emptyList()) =
+    /** Whether radio can start from a playlist or flow. */
+    val canPlaylistRadio get() = session.hasFeature("playlistRadio")
+
+    fun radio(
+        label: String,
+        trackIds: List<String> = emptyList(),
+        albumIds: List<String> = emptyList(),
+        artists: List<RadioArtist> = emptyList(),
+        playlistId: String? = null,
+    ) =
         launch("Couldn't start radio.") {
-            val tracks = api.radio(trackIds, albumIds, artists, limit = 50).map { it.toTrack() }
+            val tracks = api.radio(trackIds, albumIds, artists, limit = 50, newSongEvery = app.newSongEvery, playlistId = playlistId)
             if (tracks.isEmpty()) toast("There isn't enough in your Library for $label radio yet.")
             else {
                 player.play(tracks)
@@ -81,10 +97,27 @@ class Actions(
             }
         }
 
-    fun toggleFavorite(id: String?, name: String) {
+    /**
+     * What starring [track] goes by; null when it can't be, as on a server that only stars the
+     * Library's songs, or when that would have Aurral download it, which nobody asked for.
+     */
+    fun starIdOf(track: Track): String? = when {
+        track.favoriteId in app.favorites -> track.favoriteId
+        !session.hasFeature("songFavorites") -> track.favoriteId.takeIf { !track.starringDownloads }
+        else -> track.savedSongId ?: track.favoriteId.takeIf { !track.starringDownloads }
+    }
+
+    fun toggleFavorite(track: Track) {
+        val id = starIdOf(track)
+        toggleFavorite(id, track.title, track.takeIf { id == it.savedSongId })
+    }
+
+    /** [saved] is the song itself when the Library doesn't have it. */
+    fun toggleFavorite(id: String?, name: String, saved: Track? = null) {
         if (id == null) return
         launch("Couldn't change favorites.") {
-            val starred = app.favorites.toggle(api, id)
+            val row = memory?.key?.takeIf { it.startsWith(SAVED_ROW) }
+            val starred = app.favorites.toggle(api, id, saved, leaving = row?.let { { memory.stepAside(it, inPlace = false, moveFocus) } })
             // Lists of favorites are read again the next time they open.
             for (kind in listOf("albums", "artists", "songs")) app.cache.invalidate("${api.serverUrl}|library/$kind/fav/")
             toast(if (starred) "Added $name to favorites" else "Removed $name from favorites")
@@ -154,8 +187,10 @@ class Actions(
                         MediaItems.qualityLabel(track, options, flacCopy = playing && player.currentUsesFlacCopy())
                             ?.let { if (options.format == null && !(playing && player.currentUsesFlacCopy()) && format !in NEEDS_CONVERTING) "$it (the original file)" else it }
                             ?: "The original file"
-                    track.previewUrl != null -> "A 30-second preview"
-                    else -> "Not downloaded yet"
+                    track.previewUrl == null -> "Not downloaded yet"
+                    playing && player.playsWholePreview -> "The whole song, which your server found online"
+                    !playing && options.wholePreviews -> "The whole song if your server finds it online, or else a 30-second preview"
+                    else -> "A 30-second preview"
                 },
             )
             add(
@@ -233,18 +268,16 @@ class Actions(
             track.libraryTrackId?.let { id ->
                 add(MenuItem("Start radio", Icons.Radio) { radio(track.title, trackIds = listOf(id)) })
             }
-            if (track.favoriteId != null) {
-                val starred = track.favoriteId in app.favorites
+            starIdOf(track)?.let { id ->
+                val starred = id in app.favorites
                 add(MenuItem(if (starred) "Remove from favorites" else "Add to favorites", if (starred) Icons.Favorite else Icons.FavoriteBorder) {
-                    toggleFavorite(track.favoriteId, track.title)
+                    toggleFavorite(track)
                 })
             }
             if (canPutInPlaylist(track)) add(MenuItem("Add to playlist", Icons.Playlists) { addToPlaylist(track.title) { listOf(track) } })
             addAll(extra)
             // Songs not in the Library, and Library songs whose file is missing.
-            if (track.streamPath == null && session.user?.canRequest == true) {
-                add(MenuItem(if (track.libraryTrackId == null) "Add to Library" else "Download", Icons.Download) { requestTrack(track) })
-            }
+            if (track.streamPath == null && session.user?.canRequest == true) add(MenuItem("Download", Icons.Download) { requestTrack(track) })
             if (track.libraryAlbumId != null || track.albumMbid != null) add(MenuItem("Go to album", Icons.Album) { openAlbum(track) })
             if (track.libraryArtistId != null || track.artistMbid != null) add(MenuItem("Go to artist", Icons.Person) { openArtist(track) })
             if (index >= 0 && list.size > 1) add(MenuItem("Play from here", Icons.Play) { play(list, index, source = source) })
@@ -266,6 +299,41 @@ class Actions(
                 MenuItem("Add to playlist", Icons.Playlists) { addToPlaylist(title, load) }.takeIf { canAdd && canEditPlaylists },
             ) + extra,
         )
+    }
+
+    // ------------------------------------------------------------ hiding
+
+    /** The long-press menu for a release on an artist's page that the Library doesn't have. */
+    fun releaseMenu(release: HiddenRelease, label: String, open: () -> Unit) = menu.show(
+        release.title,
+        listOf(
+            MenuItem("Open", Icons.Album, open),
+            MenuItem(label, Icons.Close) {
+                leaving {
+                    app.store.hideRelease(release)
+                    toast("Hidden from ${release.artistName}'s page. To undo it, go to Settings, then Hidden albums.")
+                }
+            },
+        ),
+    )
+
+    fun showRelease(release: HiddenRelease) = leaving {
+        app.store.showRelease(release)
+        toast("${release.title} is back on ${release.artistName}'s page")
+        if (app.store.hiddenReleases.value.isEmpty() && nav.current is Route.SettingsPage) nav.pop()
+    }
+
+    /** Runs [change], which takes the item with focus off the screen, once focus has moved to one beside it. */
+    private fun leaving(change: () -> Unit) {
+        val at = memory?.key
+        app.scope.launch {
+            if (at != null) {
+                // The menu may still be closing.
+                withTimeoutOrNull(1_000) { while (!memory.isOn(at)) delay(20) }
+                memory.stepAside(at, inPlace = false, moveFocus)
+            }
+            change()
+        }
     }
 
     // ------------------------------------------------------------ deleting
@@ -385,7 +453,9 @@ class Actions(
     fun playlistMenu(playlist: StaticPlaylist) = collectionMenu(
         playlist.name,
         load = { api -> api.playlistJobs(playlist.id).map { it.toTrack(playlist.recordHistory) } },
-        extra = if (!canEditPlaylists || !playlist.isManagedBy(session.user)) emptyList() else listOf(
+        extra = listOfNotNull(
+            MenuItem("Start radio", Icons.Radio) { radio(playlist.name, playlistId = playlist.id) }.takeIf { canPlaylistRadio },
+        ) + if (!canEditPlaylists || !playlist.isManagedBy(session.user)) emptyList() else listOf(
             MenuItem("Rename", Icons.Edit) { renamePlaylist(playlist) },
             MenuItem("Delete playlist", Icons.Delete) { deletePlaylist(playlist) },
         ),

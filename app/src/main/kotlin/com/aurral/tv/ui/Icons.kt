@@ -216,6 +216,14 @@ object Icons {
         "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2",
         "M8 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0z",
     )
+    /** Three dots, for a menu of everything else. */
+    val More = icon(
+        "ellipsis",
+        "M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0z",
+        "M18 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0z",
+        "M4 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0z",
+        filled = true,
+    )
     val Album = icon(
         "disc-3",
         "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0z",

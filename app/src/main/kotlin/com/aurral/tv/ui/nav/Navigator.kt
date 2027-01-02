@@ -44,6 +44,9 @@ sealed interface Route {
 
     @Serializable data class Genre(val name: String) : Route
 
+    /** A page of Aurral's catalogue, or all of one of its rows. */
+    @Serializable data class Explore(val category: String, val name: String, val section: String? = null) : Route
+
     /** One page of Settings: account, listening, playback, home or server. */
     @Serializable data class SettingsPage(val page: String) : Route
 }

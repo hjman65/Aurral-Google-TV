@@ -107,7 +107,10 @@ class SongCache(private val app: AurralTvApp, private val server: DataSource.Fac
         return null
     }
 
-    /** Previews are short clips from elsewhere, not worth keeping. */
+    /**
+     * Not previews. A clip is short and from elsewhere, and a whole song may come
+     * from another upload the next time, which mustn't be mixed with the first.
+     */
     private fun urlOf(item: MediaItem): String? =
         item.localConfiguration?.uri?.toString()?.takeIf { MediaItems.track(item)?.streamPath != null }
 

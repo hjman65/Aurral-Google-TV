@@ -189,6 +189,12 @@ class AurralApi(
     private val apiRoot: HttpUrl = "${serverUrl.trimEnd('/')}/api/".toHttpUrlOrNull()
         ?: throw IllegalArgumentException("Not a server address: $serverUrl")
 
+    /**
+     * Aurral looks for two whole songs at a time, and answers 404 to a check beyond those as if
+     * there were no such song. One at a time leaves room for the song that is playing.
+     */
+    private val wholeChecks = Semaphore(1)
+
     /** Called when the server says the session is gone, so the app can sign out. */
     var onUnauthorized: (() -> Unit)? = null
 
@@ -271,7 +277,7 @@ class AurralApi(
             throw error
         }
         val trimmed = text.trimStart()
-        if (trimmed.isNotEmpty() && !trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+        if (trimmed.isNotEmpty() && !trimmed.startsWith("{") && !trimmed.startsWith("[") && trimmed.trimEnd() != "null") {
             throw ApiException(code, "The server sent a web page, not Aurral data. A proxy or login page may be in the way.")
         }
         return text
@@ -414,7 +420,27 @@ class AurralApi(
         }
     }
 
-    suspend fun artistLookup(mbid: String): ArtistLookup = get("library/lookup/${urlSegment(mbid)}")
+    suspend fun artistLookup(mbid: String, name: String? = null): ArtistLookup =
+        get("library/lookup/${urlSegment(mbid)}", mapOf("artistName" to name))
+
+    /**
+     * The Library's songs by an artist on other artists' albums, for a server with
+     * `artistAppearsOnTracks`. An artist with no albums of their own is found by [mbid].
+     */
+    suspend fun artistAppearances(artistId: String?, mbid: String?, name: String): List<Track> {
+        val tracks = when {
+            artistId != null -> get<QueueTracksResponse>("library/artists/${urlSegment(artistId)}/appearances").tracks
+            mbid != null -> artistLookup(mbid, name).appearsOnTracks
+            else -> emptyList()
+        }
+        // A song on two albums comes twice.
+        return tracks.map { it.toTrack() }.distinctBy { it.key }
+    }
+
+    /** Other artists' releases an artist is on, from Aurral's catalogue, newest first. */
+    suspend fun artistAppearsOn(mbid: String): List<ReleaseGroup> =
+        send<JsonObject, AppearsOnResponse>("POST", "artists/${urlSegment(mbid)}/appears-on", buildJsonObject { put("limit", 24) })
+            .items.sortedByDescending { it.firstReleaseDate ?: "" }
 
     suspend fun albumLookup(releaseGroupMbids: List<String>): Map<String, AlbumLookup> =
         if (releaseGroupMbids.isEmpty()) emptyMap()
@@ -441,12 +467,81 @@ class AurralApi(
         )
     }
 
-    suspend fun favoriteIds(): Set<String> =
-        get<FavoritesWire>("library/favorites").let { (it.artistIds + it.albumIds + it.songIds).toSet() }
+    /** Every favorite's id, those of songs the Library doesn't have among them on a server that keeps them. */
+    suspend fun favoriteIds(): Set<String> = coroutineScope {
+        val saved = async { runCatching { get<SavedKeys>("discover/favorites").keys }.getOrDefault(emptyList()) }
+        val owned = get<FavoritesWire>("library/favorites").let { it.artistIds + it.albumIds + it.songIds }
+        (owned + saved.await().filter { it.startsWith("song:") }).toSet()
+    }
+
+    /**
+     * Stars or unstars a song the Library doesn't have, on a server with `songFavorites`.
+     * Aurral keeps its name and where it is from; nothing is downloaded.
+     */
+    suspend fun setSavedFavorite(track: Track, starred: Boolean) {
+        send<JsonObject, JsonObject>(
+            "PUT",
+            "discover/favorites",
+            buildJsonObject {
+                put("item", buildJsonObject {
+                    put("kind", "song")
+                    put("id", track.trackMbid)
+                    put("name", track.title.take(500))
+                    put("artistName", track.artist.take(500))
+                    // The server refuses the song over an id of another kind, or an empty name.
+                    track.artistMbid?.takeIf(::isMbid)?.let { put("artistId", it) }
+                    track.album?.takeIf { it.isNotBlank() }?.let { put("albumName", it.take(500)) }
+                    track.albumMbid?.takeIf(::isMbid)?.let { put("albumId", it) }
+                    track.durationMs?.takeIf { it > 0 }?.let { put("durationMs", it) }
+                })
+                put("starred", starred)
+            },
+        )
+    }
+
+    /**
+     * Every favorite song there is no file of, to play as previews: those the Library doesn't
+     * have, newest first, and then those it lists but is missing. One can be both.
+     */
+    suspend fun favoritesWithoutFile(): List<Track> = coroutineScope {
+        val missing = async { missingFavorites() }
+        val saved = savedFavorites()
+        val ids = saved.mapTo(HashSet()) { it.savedSongId }
+        saved + missing.await().filter { it.favoriteId !in ids }.map { it.withPreview() }
+    }
+
+    private suspend fun missingFavorites(): List<Track> {
+        val withFile = library("tracks", pageSize = 1, favorite = true).total
+        val found = mutableListOf<Track>()
+        var page = 1
+        while (true) {
+            val result = library("tracks", page = page, pageSize = 100, favorite = true, availableOnly = false)
+            found += result.toTracks().filter { it.streamPath == null }
+            // They come among the others, so it reads on only until it has them all.
+            if (!result.hasMore || result.tracks.isEmpty() || found.size >= result.total - withFile) return found
+            page += 1
+        }
+    }
+
+    /** The favorite songs the Library doesn't have, newest first. */
+    suspend fun savedFavorites(): List<Track> {
+        val found = mutableListOf<Track>()
+        var page = 1
+        while (true) {
+            val result = get<FavoritesPage>("library/favorites/page", mapOf("type" to "tracks", "songs" to 1, "page" to page, "pageSize" to 100))
+            found += result.entries.mapNotNull { it.item }.filter { it.kind == "song" }.map { it.toTrack() }
+            // They come among the Library's, so it reads on only until it has them all.
+            if (result.entries.isEmpty() || found.size >= result.total - result.trackTotal) return found
+            page += 1
+        }
+    }
 
     /**
      * The next batch of a station seeded by Library tracks, albums or artists.
-     * Aurral leaves out [exclude] and the seed tracks themselves.
+     * Aurral leaves out [exclude] and the seed tracks themselves. On a server
+     * with `radioNewSongs`, every [newSongEvery]th song (see [NewSongs]) is from outside
+     * the Library, other than those whose MBIDs are in [heard]. A server with
+     * `playlistRadio` also takes a playlist or flow as the seed, [playlistId].
      */
     suspend fun radio(
         trackIds: List<String> = emptyList(),
@@ -454,10 +549,14 @@ class AurralApi(
         artists: List<RadioArtist> = emptyList(),
         exclude: List<String> = emptyList(),
         limit: Int = 25,
-    ): List<QueueTrack> = send<JsonObject, QueueTracksResponse>(
+        newSongEvery: Int = NewSongs.OFF,
+        heard: Collection<String> = emptyList(),
+        playlistId: String? = null,
+    ): List<Track> = send<JsonObject, QueueTracksResponse>(
         "POST",
         "library/radio",
         buildJsonObject {
+            if (playlistId != null) put("playlistId", playlistId)
             if (trackIds.isNotEmpty()) put("trackIds", buildJsonArray { trackIds.forEach { add(JsonPrimitive(it)) } })
             if (albumIds.isNotEmpty()) put("albumIds", buildJsonArray { albumIds.forEach { add(JsonPrimitive(it)) } })
             if (artists.isNotEmpty()) {
@@ -472,9 +571,18 @@ class AurralApi(
                 })
             }
             if (exclude.isNotEmpty()) put("exclude", buildJsonArray { exclude.takeLast(500).forEach { add(JsonPrimitive(it)) } })
-            put("limit", limit.coerceIn(1, 100))
+            // Aurral makes a fifth of a station new, so a longer one has enough to pick from for any spacing.
+            put("limit", (if (newSongEvery == NewSongs.OFF) limit else limit * 5 / 2).coerceIn(1, 100))
+            if (newSongEvery != NewSongs.OFF) {
+                put("newSongs", true)
+                // The server refuses the request over an id of another kind, or too many.
+                put("heard", buildJsonArray { heard.filter(::isMbid).toList().takeLast(500).forEach { add(JsonPrimitive(it)) } })
+            }
         },
-    ).tracks
+    ).let { station ->
+        val tracks = station.tracks.map { it.toTrack() }
+        if (newSongEvery == NewSongs.OFF) tracks else mixNewSongs(tracks, station.newSongs.mapNotNull { it.toNewSong() }, newSongEvery, limit)
+    }
 
     /**
      * A page of the Library songs a web player's [spec] picks, such as every
@@ -568,7 +676,24 @@ class AurralApi(
         val url = resolve(previewUrl) ?: return false
         // Only Aurral's own lookups can be asked; a direct link is taken on trust.
         if (!url.startsWith(serverUrl.trimEnd('/') + "/api/deezer/preview")) return true
-        val client = http.newBuilder().followRedirects(false).callTimeout(15, TimeUnit.SECONDS).build()
+        return finds(url, timeoutSeconds = 15)
+    }
+
+    /**
+     * Has the server find the whole song at [wholePreviewPath] and load its start, so
+     * that it plays at once when its turn comes. False when there is no such song,
+     * and null when it can't tell.
+     */
+    suspend fun prepareWholePreview(wholePreviewPath: String): Boolean? =
+        finds("${resolve(wholePreviewPath)}&prepare=buffer", timeoutSeconds = 60)
+
+    /** Whether the server finds the whole song at [wholePreviewPath], without loading any of it. Null when it can't tell. */
+    suspend fun findsWholePreview(wholePreviewPath: String): Boolean? =
+        finds("${resolve(wholePreviewPath)}&prepare=resolve", timeoutSeconds = 15)
+
+    /** Whether the server has something at [url], or null when it can't tell. A redirect isn't followed. */
+    private suspend fun finds(url: String, timeoutSeconds: Long): Boolean? {
+        val client = http.newBuilder().followRedirects(false).callTimeout(timeoutSeconds, TimeUnit.SECONDS).build()
         val request = Request.Builder().url(url).get().build()
         return try {
             val code = withContext(Dispatchers.IO) { client.newCall(request).executeAsync().use { it.code } }
@@ -584,14 +709,20 @@ class AurralApi(
         }
     }
 
-    /** [tracks] with the previews Aurral can't find taken off, checked a few at a time. */
-    suspend fun withoutMissingPreviews(tracks: List<Track>): List<Track> = coroutineScope {
+    /**
+     * [tracks] with the previews Aurral can't find taken off, checked a few at a time.
+     * With [wholeSongs], for a server that plays those, one with no clip keeps its
+     * preview when the whole song is found.
+     */
+    suspend fun withoutMissingPreviews(tracks: List<Track>, wholeSongs: Boolean = false): List<Track> = coroutineScope {
         val gate = Semaphore(6)
         tracks.map { track ->
             async {
                 val preview = track.previewUrl
                 if (track.streamPath != null || preview == null) return@async track
-                val exists = gate.withPermit { previewExists(preview) }
+                val clip = gate.withPermit { previewExists(preview) }
+                val whole = if (clip == false && wholeSongs) track.wholePreviewPath() else null
+                val exists = if (whole == null) clip else wholeChecks.withPermit { findsWholePreview(whole) }
                 if (exists == false) track.copy(previewUrl = null) else track
             }
         }.awaitAll()
@@ -606,6 +737,26 @@ class AurralApi(
     suspend fun discover(): Discovery = get("discover", mapOf("limit" to 40))
 
     suspend fun madeForYou(): MadeForYou = get("discover/playlists/made-for-you")
+
+    /**
+     * A page of the playlists Aurral makes itself, for a server with `nativePlaylists`: the
+     * first, or that of a [category], such as `moods` or a topic's id. With a [section], all
+     * of that one row. They don't need Deezer, which [browseShelf] does. Empty when the
+     * server can't reach its catalogue.
+     */
+    suspend fun explorePage(category: String? = null, section: String? = null): ExplorePage {
+        val page = get<ExplorePage?>("discover/playlists/explore", mapOf("category" to category, "section" to section)) ?: return ExplorePage()
+        return page.copy(
+            sections = page.sections.distinctBy { it.id }.map { row -> row.copy(playlists = row.playlists.distinctBy { it.provider to it.id }) },
+            genres = page.genres.distinctBy { it.id },
+            moods = page.moods.distinctBy { it.id },
+            decades = page.decades.distinctBy { it.id },
+        )
+    }
+
+    /** The playlists Aurral makes itself that suit the listener, for a server with `nativePlaylists`. */
+    suspend fun aurralPicks(): BrowseShelf =
+        get("discover/playlists", mapOf("scope" to "featured", "catalog" to "aurral"))
 
     suspend fun browseShelf(featured: Boolean = false): BrowseShelf =
         get("discover/playlists", mapOf("scope" to if (featured) "featured" else null))
@@ -767,8 +918,12 @@ class AurralApi(
     suspend fun searchLibrary(query: String, limit: Int = 30): LibrarySearch =
         get("search/library", mapOf("q" to query, "limit" to limit.coerceIn(1, 30)))
 
-    suspend fun searchCatalog(query: String, limit: Int = 20): CatalogSearch =
+    suspend fun searchCatalog(query: String, limit: Int = 30): CatalogSearch =
         get("search/unified", mapOf("q" to query, "limit" to limit))
+
+    /** Songs from MusicBrainz too, which is slower. For a server with `musicbrainzSearchFallback`. */
+    suspend fun searchWiderSongs(query: String): List<CatalogTrack> =
+        get<CatalogSearch>("search/unified", mapOf("q" to query, "limit" to 30, "musicbrainz" to "tracks")).tracks
 
     // ------------------------------------------------------------ player
 
